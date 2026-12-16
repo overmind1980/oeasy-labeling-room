@@ -20,6 +20,7 @@ import base64
 import json
 import subprocess
 import sys
+import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -135,6 +136,65 @@ def main():
         "force": False,
     })
     print(f"✅ 已推送 {args.branch} → {updated['object']['sha'][:8]}")
+
+    # ---- 7. 把本地也同步到同一个 SHA ----
+    #
+    # 为什么需要：API 建的 commit 对象和本地 git 建的字节格式不完全一样
+    # （时区表示、消息尾部换行），SHA 会对不上。
+    # 结果就是本地 git 以为还没推过，下次 push 会说 "non-fast-forward"。
+    #
+    # 解决办法：按远程的真实元数据重建出字节完全一致的 commit 对象，
+    # 用 git hash-object -t commit -w 写进本地对象库，再更新本地引用。
+    sync_local(commit["sha"], api_base, userpass, args.branch)
+
+
+def sync_local(remote_sha: str, api_base: str, userpass: str, branch: str):
+    """重建与远程字节一致的 commit 对象，同步本地 main/origin/main"""
+    import hashlib
+
+    d = api("GET", f"{api_base}/git/commits/{remote_sha}", userpass)
+    tree = d["tree"]["sha"]
+    parent = d["parents"][0]["sha"]
+    name = d["author"]["name"]
+    email = d["author"]["email"]
+    msg = d["message"].encode()
+
+    # 时间戳：GitHub 返回的是 UTC ISO 字符串，转 epoch
+    import datetime
+    dt = datetime.datetime.fromisoformat(d["author"]["date"].replace("Z", "+00:00"))
+    epoch = int(dt.timestamp())
+
+    # 穷举：时区表示（GitHub 实际用 +0800）、消息尾部换行
+    found = None
+    for tz in ("+0800", "+0000"):
+        for mb in (msg, msg + b"\n"):
+            obj = (
+                f"tree {tree}\nparent {parent}\n"
+                f"author {name} <{email}> {epoch} {tz}\n"
+                f"committer {name} <{email}> {epoch} {tz}\n\n"
+            ).encode() + mb
+            h = hashlib.sha1(b"commit %d\0" % len(obj) + obj).hexdigest()
+            if h == remote_sha:
+                found = obj
+                break
+        if found:
+            break
+
+    if not found:
+        print("⚠️ 未能重建字节一致的 commit 对象——本地与远程 SHA 会不一致")
+        print("   （不影响远程内容，但下次 git push 需先 git fetch）")
+        return
+
+    obj_file = Path(tempfile.gettempdir()) / "api_push_commit_obj.bin"
+    obj_file.write_bytes(found)
+    sha = subprocess.run(
+        ["git", "hash-object", "-t", "commit", "-w", str(obj_file)],
+        cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
+
+    for ref in (f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"):
+        subprocess.run(["git", "update-ref", ref, sha], cwd=ROOT, check=True)
+
+    print(f"✅ 本地已同步到同一 SHA：{sha[:8]}")
 
 
 if __name__ == "__main__":
