@@ -248,9 +248,41 @@ python3 Flask/app.py     # → http://localhost:5001
 - 网页里编辑 prompt、改台词
 - 点「重新生成」配音（edge-tts 直跑）/ 首帧 / 视频（给出 Agent 调用指引）
 - **「⚙️ 固定配置」页**：把所有固定下来的配置可视化，明确标注每项的作用和影响范围
+- **「📖 主线流程」页**：翻页看输入题目后的完整链路，每步状态读磁盘实际产物算出
 
 ---
 
-## 十一、一句话总结
+## 十一、推送到 GitHub
+
+```bash
+git push origin main
+git push origin v1.0.0
+```
+
+### ⚠️ 网络受限时：用 API 推
+
+某些网络环境下 **`github.com:443` 不通**（但 `api.github.com` 通）。
+`git push` 走 git-https 协议要连 `github.com`，会一直超时到 75 秒然后失败。
+
+```bash
+python3 pipeline/api_push.py --branch main
+```
+
+这个脚本用 REST API 走完 `create blob → create tree → create commit → update ref`，
+并自动把本地 ref 同步到与远程相同的 SHA。
+
+> 💡 为什么需要自动同步：API 建的 commit 对象和本地 git 建的**字节格式不完全一样**
+> （时区表示是 `+0800`、消息尾部没有换行），SHA 会对不上。
+> 不处理的话，下次 `git push` 会报 `non-fast-forward`。
+
+### 认证
+
+用 `~/.git-credentials` 里的 HTTPS 凭据（`git config --global credential.helper store`）。
+**SSH 密钥没注册到 GitHub**，而且 `github.com:22` 也不通
+（`ssh.github.com:443` 通，可以配 `Host github.com → Port 443` 绕过）。
+
+---
+
+## 十二、一句话总结
 
 > **角色层管"长什么样 + 说什么风格的话"，场景层管"房间长什么样"，空间规则层管"五把凳子怎么摆、朝向哪边"，集层管"这一集发生了什么"，引擎把这几层展开成一个个镜头，每个镜头有首帧 prompt 和视频，最后合成一集 20~30 秒的成片——所以角色不会乱变形、背景不会串、座位不会变成连体长凳。**
