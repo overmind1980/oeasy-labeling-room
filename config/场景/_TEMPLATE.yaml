@@ -1,0 +1,58 @@
+# ============================================================
+# 场景配置模板 — 每个固定场景一份
+# 剧本里 scene 字段填这里的 id
+# ============================================================
+
+id: _TEMPLATE
+name_cn: 模板场景
+name_en: Template Scene
+
+background:
+  # 场景底图（AI 生成时的参考）
+  base_image: assets/images/scenes/TODO/base.png
+  
+  # 风格标签 — 引擎用来维持场景一致性
+  style_tags:
+    - flat
+    - cartoon
+    - soft-lighting
+  
+  # 光照描述（文字 prompt 片段）
+  lighting: "warm soft studio lighting, 3pm afternoon light, no harsh shadows"
+  
+  # 空间类型（用来决定角色机位排布）
+  space_type: indoor-studio   # indoor-studio / outdoor / closeup / whiteboard
+
+# 场景里的固定道具（剧本里可以让角色 interact 它们）
+props:
+  whiteboard:
+    position: {x: 50%, y: 18%}
+    size: {w: 60%, h: 25%}
+    description: large whiteboard with marker
+  coffee-machine:
+    position: {x: 92%, y: 78%}
+    size: {w: 5%, h: 12%}
+
+# 角色默认工位（剧本里如果没显式指定就用这个）
+# 坐标是角色中心点在画面的百分比位置
+# x: 0% 最左 → 100% 最右
+# y: 0% 最上 → 100% 最下（通常所有角色 y 差不多，因为在同一张桌子旁）
+seat_map:
+  deepseek:   {x: 12%, y: 55%}
+  kimi:       {x: 30%, y: 55%}
+  doubao:     {x: 48%, y: 55%}
+  zhipuqingyan: {x: 66%, y: 55%}
+  minimax:    {x: 84%, y: 55%}
+
+# 镜头默认参数
+camera_default:
+  shot: wide           # wide / medium / close-up / extreme-closeup / over-shoulder / two-shot
+  angle: eye-level     # eye-level / high-angle / low-angle / bird-eye
+  framing: centered    # centered / left-weighted / right-weighted / rule-of-thirds
+  
+# 可用的转场
+transitions:
+  - cut
+  - fade
+  - wipe-slide
+  - zoom-push

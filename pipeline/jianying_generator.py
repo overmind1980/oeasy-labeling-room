@@ -1,0 +1,376 @@
+#!/usr/bin/env python3
+# ============================================================
+# 剪映草稿生成器 · 给定一集的产物目录，生成可直接导入剪映的草稿
+# 
+# 用法：
+#   python pipeline/jianying_generator.py --episode episodes_output/红楼梦
+# 
+# 输出：
+#   episodes_output/红楼梦/剪映草稿/
+#     ├── draft_content.json      ← 剪映主时间线文件
+#     ├── meta_info.json          ← 草稿元信息
+#     └── 合成.sh                 ← ffmpeg兜底合成脚本
+# 
+# 剪映Mac版草稿路径：~/Movies/JianyingPro/User Data/Projects/com.lveditor.draft/
+# 把整个「剪映草稿」文件夹复制过去就行
+# ============================================================
+
+import json
+import os
+import re
+import argparse
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).parent.parent
+sys.path.insert(0, str(ROOT))
+
+from pipeline.roles import support_color, subtitle_style  # noqa: E402
+
+
+def load_shots(ep: Path, lines_text: str, durations: dict) -> list:
+    """
+    读这一集的全部镜头，返回剪映要用的镜头列表。
+
+    镜头顺序和文件夹名从 config/剧集/{题目}.yaml 读，
+    台词和角色从 剧本/台词本.txt 读，
+    时长优先用 剧本/配音时长.json 的真实配音时长。
+    """
+    import yaml
+
+    topic = ep.name
+    ep_cfg_path = ROOT / "config" / "剧集" / f"{topic}.yaml"
+    if not ep_cfg_path.exists():
+        raise SystemExit(f"❌ 找不到单集配置：{ep_cfg_path}")
+    ep_cfg = yaml.safe_load(ep_cfg_path.read_text(encoding="utf-8")) or {}
+
+    # 台词本 → {镜头N: (角色, 台词)}
+    lines_map = {}
+    for raw in lines_text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith(">"):
+            continue
+        m = re.match(r"^(镜头\d+)\s*\|\s*([^|]+?)\s*\|\s*(.*)$", line)
+        if m:
+            role = m.group(2).strip()
+            lines_map[m.group(1)] = ("" if role == "无" else role, m.group(3).strip())
+
+    default_dur = float(ep_cfg.get("基本信息", {}).get("目标时长", 26)) / 7
+
+    raw = []
+    for s in ep_cfg.get("镜头") or []:
+        sid = f"镜头{s['序号']}"
+        role, text = lines_map.get(sid, ("", ""))
+        dur = durations.get(sid, default_dur)
+        raw.append({
+            "id": sid,
+            "folder": s["文件夹"],
+            "duration": dur,
+            "text": text,
+            "role": role,
+        })
+
+    # ⚠️ 真实配音时长直接累加会超出目标时长（比如 30.1s vs 目标 26s）。
+    #    按各镜头配音时长的比例分配总时长——既贴合配音节奏，又保证成片长度达标。
+    target = float(ep_cfg.get("基本信息", {}).get("目标时长", 26))
+    total = sum(x["duration"] for x in raw) or 1.0
+    for x in raw:
+        x["duration"] = round(x["duration"] / total * target, 2)
+    return raw
+
+
+def load_subtitle_spec() -> dict:
+    """
+    字幕规范（config/应援色.yaml 的 字幕规范段）
+
+    颜色由角色应援色决定，字号/描边/位置是全角色统一的节目规范。
+    """
+    p = ROOT / "config" / "应援色.yaml"
+    if not p.exists():
+        return {}
+    import yaml
+    data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    return data.get("字幕规范") or {}
+
+
+def build_jianying_draft(episode_dir: str):
+    ep = Path(episode_dir)
+    draft_dir = ep / "剪映草稿"
+    sub_spec = load_subtitle_spec()
+    draft_dir.mkdir(parents=True, exist_ok=True)
+
+    # 读台词本（拿字幕内容 + 角色）
+    lines_text = (ep / "剧本" / "台词本.txt").read_text(encoding="utf-8")
+
+    # 读配音时长清单（拿真实时长）
+    durations = {}
+    dur_json = ep / "剧本" / "配音时长.json"
+    if dur_json.exists():
+        for row in json.loads(dur_json.read_text(encoding="utf-8")):
+            if row.get("duration"):
+                durations[row["shot"]] = float(row["duration"])
+
+    # 镜头顺序从 config/剧集/{题目}.yaml 读，台词从台词本读
+    shots = load_shots(ep, lines_text, durations)
+
+    # ========== 计算时间戳（毫秒）==========
+    current_ms = 0
+    video_segments = []
+    audio_segments = []
+    text_segments = []
+
+    for shot in shots:
+        dur_ms = int(shot["duration"] * 1000)
+
+        # 视频片段（镜头视频.mp4）
+        video_segments.append({
+            "material_id": f"video_{shot['id']}",
+            "source_path": f"../{shot['folder']}/镜头视频.mp4",
+            "target_timerange": {
+                "start": current_ms,
+                "duration": dur_ms
+            },
+            "extra_material_refs": []
+        })
+
+        # 音频片段（配音.wav）
+        audio_segments.append({
+            "material_id": f"audio_{shot['id']}",
+            "source_path": f"../{shot['folder']}/配音.wav",
+            "target_timerange": {
+                "start": current_ms,
+                "duration": dur_ms
+            }
+        })
+
+        # 字幕片段（只有有台词的才加）
+        # 颜色 = 该角色的应援色；字体 = 该角色的字幕样式；内容带「名字：」前缀
+        if shot["text"]:
+            role = shot.get("role") or ""
+            c = support_color(role) or {}
+            ss = subtitle_style(role) or {}
+            name = ss.get("名字") or role
+            text_segments.append({
+                "material_id": f"text_{shot['id']}",
+                "content": f"{name}：{shot['text']}",
+                "target_timerange": {
+                    "start": current_ms,
+                    "duration": dur_ms
+                },
+                "style": {
+                    # ⭐ 字体 = 该角色的专属字体（config/角色/*.yaml 的 字幕 段）
+                    "font_family": ss.get("字体") or sub_spec.get("字体", "SourceHanSansCN-Bold"),
+                    "font_size": ss.get("字号") or sub_spec.get("字号", 40),
+                    "bold": ss.get("粗细") == "bold",
+                    "align": sub_spec.get("对齐", "center"),
+                    "vertical_position": "bottom",
+                    "margin_bottom": sub_spec.get("距底距离", 80),
+                    "outline_color": sub_spec.get("描边颜色", "#000000"),
+                    "outline_width": ss.get("描边宽度") or sub_spec.get("描边宽度", 2),
+                    # ⭐ 字幕颜色 = 该角色的应援色（config/角色/*.yaml 的 应援色 段）
+                    "color": c.get("字幕代码") or "#FFFFFF",
+                    "background_color": c.get("字幕底色代码") or "rgba(0,0,0,0.6)",
+                }
+            })
+
+        current_ms += dur_ms
+
+    total_duration_ms = current_ms
+
+    # ========== 组装 draft_content.json ==========
+    # 剪映的JSON结构参考开源项目 jianying-draft-format
+    draft = {
+        "canvas_config": {
+            "width": 1920,
+            "height": 1080,
+            "ratio": "16:9"
+        },
+        "fps": 24,
+        "duration": total_duration_ms,
+        # 素材列表
+        "materials": {
+            "videos": [{"id": f"video_{s['id']}", "path": f"../{s['folder']}/镜头视频.mp4"} for s in shots],
+            "audios": [{"id": f"audio_{s['id']}", "path": f"../{s['folder']}/配音.wav"} for s in shots],
+            "texts": [{"id": f"text_{s['id']}", "content": s["text"]} for s in shots if s["text"]]
+        },
+        # 轨道列表
+        "tracks": [
+            {
+                "id": "track_video",
+                "type": "video",
+                "attribute": "normal",
+                "segments": video_segments
+            },
+            {
+                "id": "track_audio",
+                "type": "audio",
+                "attribute": "normal",
+                "segments": audio_segments
+            },
+            {
+                "id": "track_text",
+                "type": "text",
+                "attribute": "normal",
+                "segments": text_segments
+            }
+        ],
+        # 转场（每个镜头之间加淡入淡出）
+        "transitions": [
+            {
+                "type": "fade",
+                "duration": 300,
+                "position": sum(int(s["duration"]*1000) for s in shots[:i+1])
+            }
+            for i in range(len(shots)-1)
+        ]
+    }
+    
+    # ========== 写 draft_content.json ==========
+    draft_json_path = draft_dir / "draft_content.json"
+    with open(draft_json_path, "w", encoding="utf-8") as f:
+        json.dump(draft, f, ensure_ascii=False, indent=2)
+    print(f"✓ draft_content.json → {draft_json_path}")
+    
+    # ========== 写 meta_info.json ==========
+    meta_info = {
+        "draft_id": "hongloumeng_episode_1",
+        "draft_name": "红楼梦·五人打标",
+        "create_time": "2026-12-16T20:00:00Z",
+        "update_time": "2026-12-16T20:00:00Z",
+        "width": 1920,
+        "height": 1080,
+        "fps": 24,
+        "duration_ms": total_duration_ms
+    }
+    meta_path = draft_dir / "meta_info.json"
+    with open(meta_path, "w", encoding="utf-8") as f:
+        json.dump(meta_info, f, ensure_ascii=False, indent=2)
+    print(f"✓ meta_info.json → {meta_path}")
+    
+    # ========== 写 ffmpeg 兜底合成脚本 ==========
+    n = len(shots)
+    inputs = " \\\n  ".join(f'-i "../{s["folder"]}/镜头视频.mp4"' for s in shots)
+    streams = "".join(f"[{i}:v][{i}:a]" for i in range(n))
+    ffmpeg_script = f'''#!/bin/bash
+# ============================================================
+# 《红楼梦》兜底合成脚本（不依赖剪映，直接 ffmpeg 合成）
+# 运行方式：cd episodes_output/红楼梦/剪映草稿 && bash 合成.sh
+# 输出：同目录下的 红楼梦-最终成片.mp4
+# ============================================================
+
+cd "$(dirname "$0")"
+OUTPUT="红楼梦-最终成片.mp4"
+
+# 把 {n} 个镜头视频按顺序拼接（每个镜头都有配音轨）
+ffmpeg -y \\
+  {inputs} \\
+  -filter_complex "\\
+    {streams}concat=n={n}:v=1:a=1[v][a]\\
+  " \\
+  -map "[v]" -map "[a]" \\
+  -c:v libx264 -preset fast -crf 18 \\
+  -c:a aac -b:a 192k \\
+  -movflags +faststart \\
+  "$OUTPUT"
+
+if [ $? -eq 0 ]; then
+  echo ""
+  echo "✓ 合成完成！输出文件：$OUTPUT"
+  echo "  格式：H.264 MP4（QuickTime/iPhone/微信直接能打开）"
+else
+  echo "❌ 合成失败，检查每个镜头文件夹里是否有 镜头视频.mp4"
+  echo "   需要的目录：{', '.join(s['folder'] for s in shots)}"
+fi
+'''
+    ffmpeg_path = draft_dir / "合成.sh"
+    with open(ffmpeg_path, "w", encoding="utf-8") as f:
+        f.write(ffmpeg_script)
+    ffmpeg_path.chmod(0o755)
+    print(f"✓ 合成.sh → {ffmpeg_path}")
+    
+    # ========== 写 README ==========
+    n_videos = len(shots)
+    n_texts = len(text_segments)
+    color_rows = "\n".join(
+        f"| {s['material_id'].replace('text_', '')} | "
+        f"{next((sh['role'] for sh in shots if sh['id'] == s['material_id'].replace('text_', '')), '')} | "
+        f"{s['style']['font_family']} | {s['style']['color']} | {s['content'][:24]} |"
+        for s in text_segments
+    )
+    readme = f'''# 《红楼梦》剪映草稿 · 导入说明
+
+## 导入剪映Mac版
+
+1. 打开剪映Mac版
+2. 菜单 →「文件」→「导入草稿」→ 选择这个文件夹里的 draft_content.json
+3. 或者直接把整个文件夹复制到：
+   `~/Movies/JianyingPro/User Data/Projects/com.lveditor.draft/`
+4. 重新打开剪映就能看到草稿了
+
+## 草稿内容
+
+- **{n_videos} 个视频轨道片段**（各镜头的 镜头视频.mp4）
+- **{n_videos} 个音频轨道片段**（各镜头的 配音.wav）
+- **{n_texts} 条字幕**（有台词的镜头，居中底部，带黑描边）
+- **{max(0, n_videos - 1)} 个转场**（镜头之间的淡入淡出）
+
+总时长 **{total_duration_ms / 1000:.2f} 秒**
+（按各镜头真实配音时长的比例分配，保证成片长度 = 目标时长）
+
+## ⭐ 字幕 = 角色名 + 专属字体 + 应援色
+
+每条字幕长这样：**鲸鱼：一、贾史王薛四大家族构成的社交网络——**
+
+- **名字前缀**：用观众熟悉的外号（鲸鱼/月亮/豆包/天平/章鱼）
+- **字体**：每个角色一套专属字体，看一眼字体就知道谁在说话
+- **颜色**：该角色的应援色（相当于偶像的应援色）
+
+| 镜头 | 角色 | 字体 | 字幕色 | 字幕 |
+|---|---|---|---|---|
+{color_rows}
+
+> 字体/名字权威来源：`config/角色/*.yaml` 的「字幕」段
+> 颜色权威来源：`config/角色/*.yaml` 的「应援色」段
+> 节目级规范（对齐/位置/底色）：`config/应援色.yaml` 的「字幕规范」段
+
+## 兜底方案（剪映导入失败时）
+
+直接运行 ffmpeg 合成脚本：
+```bash
+cd 剪映草稿/
+bash 合成.sh
+```
+输出：红楼梦-最终成片.mp4（QuickTime/iPhone/微信直接能打开）
+
+## ⚠️ 前提条件
+
+每个镜头文件夹里必须有：
+- `镜头视频.mp4`（Trae 内置 GenerateVideo 从首帧生成的镜头视频）
+- `配音.wav`（edge-tts 生成的配音）
+
+如果视频还没生成，可以先导入剪映看时间线和字幕是否正确。
+'''
+    readme_path = draft_dir / "导入说明.md"
+    with open(readme_path, "w", encoding="utf-8") as f:
+        f.write(readme)
+    print(f"✓ 导入说明.md → {readme_path}")
+    
+    # ========== 完成 ==========
+    print(f"\n🎉 剪映草稿已生成：{draft_dir}/")
+    print(f"   里面包含：")
+    print(f"   - draft_content.json（剪映时间线）")
+    print(f"   - meta_info.json（草稿元信息）")
+    print(f"   - 合成.sh（ffmpeg兜底）")
+    print(f"   - 导入说明.md")
+    print(f"\n📌 每个镜头的时长（秒）：")
+    total = 0
+    for s in shots:
+        total += s["duration"]
+        print(f"   {s['id']}: {s['duration']}s + 台词={s['text'][:20]}...")
+    print(f"   总时长: {total}s")
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--episode", required=True, help="产物目录，比如 episodes_output/红楼梦")
+    args = parser.parse_args()
+    build_jianying_draft(args.episode)

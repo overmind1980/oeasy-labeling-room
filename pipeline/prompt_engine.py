@@ -1,0 +1,709 @@
+#!/usr/bin/env python3
+# ============================================================
+# 首尾帧 prompt 模板引擎（省 token 核心 + 首尾帧一致性控制）
+#
+# 数据来源（四个文件，各司其职）：
+#   config/镜头规则.yaml        → 【空间规则库】座次/景别/背景切片/邻座挂接/构图锚点
+#   config/机位.yaml            → 【机位库】主体数量/摄影角度/镜头运动/节奏编排
+#   config/角色/*.yaml          → 【角色层】应援色（凳子/字幕/特效/氛围光）
+#   config/剧集/{题目}.yaml      → 【本集内容】镜头顺序/台词/动作/挂接/机位/运动
+#
+# 用法：
+#   python3 pipeline/prompt_engine.py --episode episodes_output/红楼梦 --topic 红楼梦
+#
+# ---------- 首尾帧一致性控制的三层机制 ----------
+#
+# 【第一层】公共段逐字复用
+#   首帧和尾帧的 [画风][机位][背景][角色][光线] 段来自同一个函数、
+#   同一份配置，逐字相同。模型看到的"画面底子"完全一致。
+#
+# 【第二层】尾帧锚定引导语
+#   GenerateImage 是纯文生图（不支持参考图），模型没看过首帧。
+#   所以尾帧开头必须明说："这是同一场景同一镜头的后续帧，
+#   构图与首帧完全相同，只改变下面列出的几处"。
+#   差异清单放在最后，形成"保持一致"+"允许变化"的双向夹逼。
+#
+# 【第三层】生成后自动校验
+#   pipeline/consistency_check.py 比对首尾帧的感知哈希和结构差异，
+#   超过阈值就报警，防止不一致的首尾帧被送进视频模型。
+#
+# 耗时 <1 秒，0 LLM token 消耗
+# ============================================================
+
+import argparse
+import sys
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).parent.parent
+SHOTS_CFG = ROOT / "config" / "镜头规则.yaml"
+CAMERA_CFG = ROOT / "config" / "机位.yaml"
+EPISODES_DIR = ROOT / "config" / "剧集"
+
+sys.path.insert(0, str(ROOT))
+from pipeline.roles import support_color  # noqa: E402
+
+
+def load_cfg() -> dict:
+    """空间规则库（所有集共用）"""
+    return yaml.safe_load(SHOTS_CFG.read_text(encoding="utf-8"))
+
+
+def load_camera() -> dict:
+    """机位库（所有集共用）"""
+    if not CAMERA_CFG.exists():
+        return {}
+    return yaml.safe_load(CAMERA_CFG.read_text(encoding="utf-8")) or {}
+
+
+def load_episode(topic: str) -> dict:
+    """本集配置 config/剧集/{题目}.yaml"""
+    path = EPISODES_DIR / f"{topic}.yaml"
+    if not path.exists():
+        raise SystemExit(
+            f"❌ 找不到单集配置：{path}\n"
+            f"   每集一个 YAML，复制 config/剧集/_模板.yaml 改题目即可"
+        )
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    if not data.get("镜头"):
+        raise SystemExit(f"❌ {path} 里没有「镜头」段")
+    return data
+
+
+def merge_shots(cfg: dict, episode: dict) -> list:
+    """
+    本集镜头表 + 空间规则库的默认值，合成引擎要用的镜头列表。
+    episode 里的镜头字段优先，镜头规则.yaml 的景别默认挂接作为兜底。
+    """
+    out = []
+    for shot in episode["镜头"]:
+        s = dict(shot)
+        s.setdefault("特效_首帧", "无")
+        s.setdefault("特效_尾帧", "无")
+        s.setdefault("特效", None)
+        s.setdefault("挂接", None)
+        s.setdefault("挂接说明", "")
+        s.setdefault("站姿", False)
+        s.setdefault("机位", None)
+        s.setdefault("镜头运动", None)
+        s.setdefault("节奏档位", None)
+        out.append(s)
+    return out
+
+
+def build_seat_index(cfg: dict) -> dict:
+    """
+    角色 → 座位信息
+
+    ⚠️ 凳子颜色以【角色层的应援色】为准（config/角色/*.yaml 的 应援色.凳子颜色），
+    镜头规则.yaml 里写的只是备份值。这样改一个角色的应援色，
+    凳子、字幕、特效、氛围光四处自动同步，不用改第二个文件。
+    """
+    idx = {s["角色"]: dict(s) for s in cfg["座位"]}
+    for ident, seat in idx.items():
+        c = support_color(ident) or {}
+        if c.get("凳子颜色"):
+            seat["凳子颜色"] = c["凳子颜色"]
+        if c.get("凳子描述"):
+            seat["凳子描述"] = c["凳子描述"]
+    return idx
+
+
+def build_shot_size(cfg: dict, name: str) -> dict:
+    return cfg["景别"][name]
+
+
+# ============================================================
+# 机位解析
+#
+# 集配置里写「机位: 双人_平视」或「机位: {主体数量: 双人, 角度: 侧面}」，
+# 这里查表得到完整的机位描述、主体数量、摄影角度。
+# ============================================================
+
+def resolve_camera(cam: dict, shot: dict) -> dict:
+    """
+    解析本镜头的机位。
+
+    优先级：
+      1. 镜头自带「机位」字段（可以写机位表的名字，也可以写 {主体数量, 角度}）
+      2. 景别默认：按景别推主体数量（特写→单人，中景→双人，全景→四人，大全景→五人）
+
+    返回 {名称, 主体数量, 角度, 描述}
+    """
+    table = cam.get("机位表", {}) if cam else {}
+
+    spec = shot.get("机位")
+    if isinstance(spec, str) and spec in table:
+        item = table[spec]
+        return {
+            "名称": spec,
+            "主体数量": item.get("主体数量", ""),
+            "角度": item.get("角度", ""),
+            "描述": item.get("描述", ""),
+        }
+
+    if isinstance(spec, dict):
+        count = spec.get("主体数量", "")
+        angle = spec.get("角度", "")
+        # 尝试在机位表里找匹配的组合
+        for name, item in table.items():
+            if item.get("主体数量") == count and item.get("角度") == angle:
+                return {"名称": name, "主体数量": count,
+                        "角度": angle, "描述": item.get("描述", "")}
+        return {"名称": f"{count}_{angle}", "主体数量": count, "角度": angle,
+                "描述": spec.get("描述", "")}
+
+    # 兜底：按景别推主体数量
+    size = shot.get("景别", "特写")
+    fallback = {
+        "特写": ("单人", "平视"),
+        "中景": ("双人", "平视"),
+        "全景": ("四人", "平视"),
+        "大全景": ("五人", "平视"),
+    }.get(size, ("单人", "平视"))
+    count, angle = fallback
+    for name, item in table.items():
+        if item.get("主体数量") == count and item.get("角度") == angle:
+            return {"名称": name, "主体数量": count,
+                    "角度": angle, "描述": item.get("描述", "")}
+    return {"名称": f"{count}_{angle}", "主体数量": count, "角度": angle, "描述": ""}
+
+
+def camera_clause(cam: dict, shot: dict, resolved: dict, hook: dict) -> str:
+    """
+    生成机位描述段。
+
+    包含：主体数量（画面里有几个人）、摄影角度（从哪儿看）、
+    实际入画的人是谁（按挂接算）、对话感处理（视线错位）。
+    """
+    if not cam:
+        return ""
+
+    out = ["[机位]"]
+    count = resolved.get("主体数量", "")
+    angle = resolved.get("角度", "")
+
+    # 数量说明
+    if count and count in cam.get("主体数量", {}):
+        info = cam["主体数量"][count]
+        out.append(f"画面主体数量：{count}——{info.get('说明', '')}。")
+        out.append(f"信息量：{info.get('信息量', '')}。")
+
+    # 角度说明
+    if angle and angle in cam.get("角度", {}):
+        a = cam["角度"][angle]
+        out.append(f"摄影角度：{angle}——{a.get('描述', '')}。")
+        out.append(f"情绪：{a.get('情绪', '')}。观众关系：{a.get('观众关系', '')}。")
+
+    # 机位表的具体描述
+    if resolved.get("描述"):
+        out.append(resolved["描述"])
+
+    # 对话感（两人以上才需要）
+    if count in ("双人", "三人", "四人") and cam.get("对话感"):
+        d = cam["对话感"]
+        out.append("对话感：" + d["原则"][0] + "；" + d["原则"][1])
+
+    out.append("")
+    return "\n".join(out)
+
+
+def movement_clause(cam: dict, shot: dict) -> str:
+    """
+    镜头运动描述段。
+
+    运动 = 从一个机位运动到另一个机位。
+    集配置里写「镜头运动: 横移」或「镜头运动: {类型: 推近, 目的: 情绪上扬}」。
+    """
+    mv = shot.get("镜头运动")
+    if not mv or not cam:
+        return ""
+
+    moves = cam.get("镜头运动", {})
+
+    if isinstance(mv, str):
+        name, purpose = mv, ""
+        if name in cam.get("运动路线", {}):
+            route = cam["运动路线"][name]
+            purpose = route.get("目的", "")
+            path = route.get("路径", "")
+        else:
+            path = ""
+    elif isinstance(mv, dict):
+        name = mv.get("类型", "")
+        purpose = mv.get("目的", "")
+        path = mv.get("路径", "")
+    else:
+        return ""
+
+    item = moves.get(name)
+    if not item:
+        return ""
+
+    out = ["[镜头运动]", f"运镜方式：{name}——{item.get('描述', '')}。"]
+    if item.get("幅度"):
+        out.append(f"幅度：{item.get('幅度')}。")
+    if item.get("适用"):
+        out.append(f"适用：{item.get('适用')}。")
+    if path:
+        out.append(f"机位路径：{path}。")
+    if purpose:
+        out.append(f"叙事目的：{purpose}。")
+    out.append("⚠️ 运镜必须平滑连续，不能有跳切、不能改变房间布局、不能改变角色造型。")
+    out.append("")
+    return "\n".join(out)
+
+
+def rhythm_clause(cam: dict, shot: dict) -> str:
+    """节奏档位提示——让观众感觉得到这一镜在全集中的位置"""
+    tier = shot.get("节奏档位")
+    if not tier or not cam:
+        return ""
+    tiers = cam.get("节奏档位", {})
+    if tier not in tiers:
+        return ""
+    t = tiers[tier]
+    return "\n".join([
+        "[节奏]",
+        f"这一镜处于本集的「{tier}」阶段：{t.get('特点', '')}",
+        f"作用：{t.get('作用', '')}",
+        "",
+    ])
+
+
+def ordered_seats(cfg: dict) -> list:
+    """按【背镜头从左到右】排序的座位列表"""
+    return sorted(cfg["座位"], key=lambda s: s["序号"])
+
+
+def screen_order(cfg: dict) -> list:
+    """
+    正面镜头的画面顺序（从左到右）。
+    正面 = 背镜头座次的镜像：序号越大越靠画面左。
+    """
+    return list(reversed(ordered_seats(cfg)))
+
+
+def neighbors_in_front_view(cfg: dict, char_id: str, left_n: int, right_n: int):
+    """
+    计算正面镜头里，主角【画面左/右】各挂接的几个邻座是谁。
+
+    正面画面顺序：minimax → zhipuqingyan → doubao → kimi → deepseek
+    所以画面左边 = 背镜头序号更大的方向。
+    """
+    order = screen_order(cfg)
+    ids = [s["角色"] for s in order]
+    if char_id not in ids:
+        return [], []
+    i = ids.index(char_id)
+    left = ids[max(0, i - left_n):i] if left_n > 0 else []
+    right = ids[i + 1:i + 1 + right_n] if right_n > 0 else []
+    return left, right
+
+
+def resolve_hook(cfg: dict, shot: dict, shot_size: str) -> dict:
+    """
+    解析本镜头的挂接配置。
+    优先级：镜头自带 挂接 字段 > 景别默认 挂接配置。
+    """
+    size = build_shot_size(cfg, shot_size)
+    default = size.get("挂接配置", {"画面左挂接": 0, "画面右挂接": 0})
+
+    hook = shot.get("挂接")
+    if hook is None:
+        hook = default
+    if isinstance(hook, str):
+        # 挂接组合名称
+        for combo in cfg.get("挂接组合", []):
+            if combo["名称"] == hook:
+                hook = combo
+                break
+    return {
+        "画面左挂接": int(hook.get("画面左挂接", 0)),
+        "画面右挂接": int(hook.get("画面右挂接", 0)),
+        "挂接说明": shot.get("挂接说明", ""),
+    }
+
+
+def neighbor_clause(cfg: dict, seat: dict, shot_size: str, hook: dict) -> str:
+    """
+    生成邻座挂接描述。
+    画面左邻 = 正面镜头里出现在画面左边缘的角色。
+    """
+    if shot_size == "大全景":
+        return ""
+
+    short = cfg["角色简写"]
+    size = build_shot_size(cfg, shot_size)
+    parts = []
+
+    left, right = neighbors_in_front_view(
+        cfg, seat["角色"], hook["画面左挂接"], hook["画面右挂接"]
+    )
+
+    if shot_size == "全景":
+        mode = "完整入画（全身可见，坐在自己的小圆凳上）"
+    elif shot_size == "中景":
+        mode = "露出半边身子（从画面边缘切入，只看到一半，坐在自己的小圆凳上）"
+    else:  # 特写
+        mode = "只在画面边缘露出一点肩膀或手臂（虚化，能看出是坐在小圆凳上的邻座）"
+
+    if left:
+        names = "、".join(short[c] for c in left)
+        parts.append(f"画面左边缘{mode}：{names}")
+    if right:
+        names = "、".join(short[c] for c in right)
+        parts.append(f"画面右边缘{mode}：{names}")
+
+    if not parts:
+        return "画面里只有主角一个人，没有其他角色入画。"
+
+    out = "邻座挂接：" + "；".join(parts) + f"。（景别规则：{size['邻座处理']}）"
+    if hook.get("挂接说明"):
+        out += f"（{hook['挂接说明']}）"
+    return out
+
+
+def background_clause(seat: dict) -> str:
+    return f"背景：{seat['背景描述']}。"
+
+
+def space_rules_clause(cfg: dict, shot: dict, seat: dict) -> str:
+    """
+    空间铁律段——每个正面镜头都要重复声明：
+    凳子数量、朝向规则、禁止面对面。
+    """
+    rules = cfg["空间铁律"]
+    chair = rules["座椅"]
+    face = rules["朝向"]
+    sit = rules["坐站"]
+
+    out = ["[空间规则]", f"座椅：{chair['类型']}。{chair['数量约束']}", f"间距：{chair['间距']}。"]
+
+    char_id = shot.get("说话人")
+    standing = bool(shot.get("站姿"))
+    if standing:
+        out.append(
+            f"坐站：主角这场是【站着】的（{shot.get('站姿说明', '')}），"
+            f"她自己的小圆凳仍然在原位空着。"
+        )
+    else:
+        out.append("坐站：主角坐在自己的小圆凳上，身体朝向投影幕方向。")
+
+    out.append(f"朝向：{face['基准朝向']}。{face['扭头规则']}。{face['禁止']}。")
+
+    if char_id and char_id in rules.get("角色专属", {}):
+        out.append(f"主角专属：{rules['角色专属'][char_id]}。")
+
+    out.append("")
+    return "\n".join(out)
+
+
+def anchor_clause(cfg: dict, shot: dict) -> str:
+    """
+    定量构图锚点——把主体的位置和大小用百分比钉死。
+    首尾帧用完全相同的坐标串 → 两帧构图自然对齐。
+    """
+    anchors = cfg.get("构图锚点", {})
+    if shot.get("拍摄方向", "正面") == "背镜头":
+        a = anchors.get("五人合影")
+    else:
+        a = anchors.get(shot["说话人"])
+    if not a:
+        return ""
+    text = f"构图锚点（必须精确遵守）：{a['位置']}；{a['尺度']}。"
+    if shot.get("站姿"):
+        text += " 站姿：主体下端是双脚踩在地面/地毯上，不是坐在凳子上。"
+    return text
+
+
+def support_color_clause(shot: dict) -> str:
+    """
+    应援色段——把角色的代表色写进 prompt。
+
+    凳子、氛围光、特效都按应援色走，观众一眼认出是谁。
+    字幕颜色不进图像 prompt（字幕在剪映里加），但这里也写上，
+    方便特效/光晕跟字幕色一致。
+    """
+    ident = shot.get("说话人")
+    if not ident:
+        return ""
+    c = support_color(ident)
+    if not c:
+        return ""
+
+    out = ["[应援色]"]
+    out.append(f"主角应援色：主色 {c.get('主色', '')}，辅助色 {c.get('辅助色', '')}，"
+               f"强调色 {c.get('强调色', '')}。")
+    if c.get("凳子描述"):
+        out.append(f"主角的凳子：{c['凳子描述']}。")
+    if c.get("氛围光"):
+        out.append(f"主角身上带的氛围光：{c['氛围光']}（{c.get('氛围光代码', '')}），"
+                   f"只轻微染在角色边缘，不要盖过角色本体颜色。")
+    if c.get("特效颜色"):
+        out.append(f"特效颜色：{c['特效颜色']}（{c.get('特效代码', '')}），"
+                   f"字幕颜色也用 {c.get('字幕颜色', '')}（{c.get('字幕代码', '')}），保持整套视觉统一。")
+    out.append("")
+    return "\n".join(out)
+
+
+def common_block(cfg: dict, shot: dict, topic: str, cam: dict = None) -> str:
+    """
+    首尾帧【共用段】——逐字复用，绝不允许有差异。
+    这是第一层一致性保证。
+    """
+    seat_idx = build_seat_index(cfg)
+    common = cfg["通用"]
+    shot_size = shot["景别"]
+    size = build_shot_size(cfg, shot_size)
+    hook = resolve_hook(cfg, shot, shot_size)
+    cam = cam or {}
+
+    out = ["[画风]", common["画风"], ""]
+
+    # ---- 机位（机位库：主体数量 + 摄影角度）----
+    resolved = resolve_camera(cam, shot)
+    cc = camera_clause(cam, shot, resolved, hook)
+    if cc:
+        out += [cc.rstrip(), ""]
+
+    # ---- 拍摄方向 + 景别 ----
+    mv_name = ""
+    if isinstance(shot.get("镜头运动"), str):
+        mv_name = shot["镜头运动"]
+    elif isinstance(shot.get("镜头运动"), dict):
+        mv_name = shot["镜头运动"].get("类型", "")
+
+    out += [
+        "[拍摄]",
+        shot.get("视角说明", ""),
+        f"景别：{shot_size}——{size['画面范围']}",
+    ]
+    if mv_name in ("固定", "固定_角色动", ""):
+        out.append("固定机位，画面稳定无抖动。")
+    else:
+        out.append("⚠️ 本镜有运镜：机位会移动，画面会有连续位移，但全程保持同一房间、同一角色造型。")
+    out.append("")
+
+    # ---- 镜头运动 ----
+    mc = movement_clause(cam, shot)
+    if mc:
+        out += [mc.rstrip(), ""]
+
+    # ---- 节奏 ----
+    rc = rhythm_clause(cam, shot)
+    if rc:
+        out += [rc.rstrip(), ""]
+
+    # ---- 背景 ----
+    if shot.get("拍摄方向", "正面") == "背镜头":
+        chair = cfg["空间铁律"]["座椅"]
+        out += [
+            "[背景]",
+            f"温馨的室内房间，木地板、米色墙壁、木质天花板横梁。"
+            f"远墙正中央挂着大投影幕，上面显示中文标题「{topic}」。"
+            f"远墙左侧是米色双人沙发（空着），远墙右侧是石砌壁炉，柴火在燃烧。"
+            f"左墙是高高的木质书架，彩色书籍满满当当。"
+            f"右墙是木框大窗户，窗外是绿色草地，窗下有木质矮柜。"
+            f"房间中央铺着米色地毯，地毯上摆着{chair['数量']}把{chair['类型']}。",
+            "",
+        ]
+    else:
+        seat = seat_idx[shot["说话人"]]
+        out += ["[背景]", background_clause(seat), common["背景静止"], ""]
+
+    # ---- 角色 ----
+    if shot.get("拍摄方向", "正面") == "背镜头":
+        short = cfg["角色简写"]
+        seats = ordered_seats(cfg)
+        order = "、".join(short[s["角色"]] for s in seats)
+        stool_colors = "、".join(s["凳子颜色"] for s in seats)
+        chair = cfg["空间铁律"]["座椅"]
+        out += [
+            "[角色]",
+            f"五个角色各自坐在{chair['数量']}把{chair['类型']}上，全部是背影（背对镜头），只能看到后脑勺和背部。",
+            f"从画面左到右依次是：{order}。",
+            f"他们各自的小圆凳从左到右依次是：{stool_colors}。",
+            f"{chair['间距']}。{chair['排列']}。",
+            "五个角色横向排开，占满画面中下部。",
+            "",
+        ]
+    else:
+        seat = seat_idx[shot["说话人"]]
+        standing = bool(shot.get("站姿"))
+        scol = support_color(shot["说话人"])
+        stool_detail = scol.get("凳子描述", "")
+        if standing:
+            role_line = (
+                f"画面{seat['正面镜头位置']}的位置上，{cfg['角色长相'][shot['说话人']]}"
+                f"正站着发言，她自己那把{seat['凳子颜色']}的独立小圆凳空在一边。"
+            )
+        else:
+            role_line = (
+                f"画面{seat['正面镜头位置']}有一把{seat['凳子颜色']}的独立小圆凳，"
+                f"凳上坐着{cfg['角色长相'][shot['说话人']]}。"
+            )
+        out += [
+            "[角色]",
+            role_line,
+            f"这个角色在五人座位的第{seat['序号']}号位"
+            f"（背镜头视角的{seat['背镜头位置']}，正面镜头里在画面{seat['正面镜头位置']}）。",
+        ]
+        if stool_detail:
+            out.append(f"凳子细节：{stool_detail}。")
+        out += [neighbor_clause(cfg, seat, shot_size, hook), ""]
+
+    # ---- 空间规则（座位数量/朝向/禁止面对面）----
+    if shot.get("拍摄方向", "正面") != "背镜头":
+        out += [space_rules_clause(cfg, shot, seat_idx[shot["说话人"]])]
+    else:
+        rules = cfg["空间铁律"]
+        chair = rules["座椅"]
+        out += [
+            "[空间规则]",
+            f"座椅：{chair['类型']}。{chair['数量约束']}",
+            f"间距：{chair['间距']}。{chair['排列']}。",
+            f"朝向：{rules['朝向']['基准朝向']}。",
+            "所有角色都背对镜头面朝投影幕，只看到背影。",
+            "",
+        ]
+
+    # ---- 应援色（凳子/氛围光/特效色）----
+    sc = support_color_clause(shot)
+    if sc:
+        out += [sc.rstrip(), ""]
+
+    # ---- 构图锚点（量化坐标）----
+    ac = anchor_clause(cfg, shot)
+    if ac:
+        out += ["[构图锚点]", ac, ""]
+
+    # ---- 光线 ----
+    out += ["[光线]", common["光线"], ""]
+
+    return "\n".join(out)
+
+
+def diff_block(cfg: dict, shot: dict, frame: str, lines_map: dict) -> str:
+    """
+    【差异段】——只有这里允许首尾帧不同。
+    这是第一层机制里被刻意隔离出来的变量区。
+    """
+    is_start = frame == "首帧"
+    out = []
+
+    out.append(f"[当前帧状态 — {frame}]")
+    out.append(shot["动作_首帧"] if is_start else shot["动作_尾帧"])
+
+    eff_key = "特效_首帧" if is_start else "特效_尾帧"
+    eff = shot.get(eff_key)
+    if eff and eff != "无":
+        out.append(f"特效：{eff}")
+
+    real_line = lines_map.get(f"镜头{shot['序号']}", "")
+    if real_line and shot["说话人"]:
+        who = "画面外音" if shot.get("拍摄方向", "正面") == "背镜头" else "角色正在说"
+        out.append(f"台词（{who}）：{real_line}")
+
+    out.append("")
+    return "\n".join(out)
+
+
+def assemble(cfg: dict, shot: dict, frame: str, topic: str, lines_map: dict,
+            cam: dict = None) -> str:
+    """
+    组装完整 prompt。
+
+    首帧：直接用公共段 + 首帧差异段。
+    尾帧：在公共段【前面】加锚定引导语，并在【后面】加差异白名单，
+          让模型明确知道"哪些能变、哪些绝对不能变"。
+    """
+    is_start = frame == "首帧"
+    common_text = common_block(cfg, shot, topic, cam)
+    diff_text = diff_block(cfg, shot, frame, lines_map)
+    common_cfg = cfg["通用"]
+
+    if is_start:
+        head = f"【{shot['文件夹']} · 首帧】"
+        tail = "\n".join([
+            "[重要约束]",
+            "这是首帧。后续的尾帧只能改变三件事：嘴部开合、道具状态、特效强度。"
+            "背景、机位、角色位置、角色造型、邻座挂接、画风、光线全部锁死不变。",
+            common_cfg["禁止"],
+        ])
+        return "\n".join(x for x in [head, "", common_text, diff_text, tail] if x.strip())
+
+    # ---- 尾帧：锚定引导语 + 公共段 + 差异段 + 差异白名单 ----
+    head = "\n".join([
+        f"【{shot['文件夹']} · 尾帧】",
+        "",
+        "⚠️ 这是【同一场景、同一机位、同一镜头】的后续帧，不是新的一张图。",
+        "必须严格复现首帧的画面：完全相同的房间布局、背景元素、角色造型、"
+        "角色在画面中的位置、邻座挂接、画风、光线、景别。",
+        "在完全相同的画面上，只做下面【允许的差异】里列出的改变，其余一切保持不变。",
+        "",
+    ])
+
+    tail = "\n".join([
+        "[允许的差异白名单 — 只允许这三项变化]",
+        "1. 嘴部开合状态（首帧闭合 → 尾帧微张）",
+        "2. 道具状态（书/卷轴/天平等的展开程度、手臂动作进度）",
+        "3. 特效强度（首帧无特效 → 尾帧出现指定特效）",
+        "",
+        "[重要约束]",
+        "背景、机位、角色位置、角色造型、邻座挂接、画风、光线必须与首帧完全一致。"
+        "不要重新构图，不要改变角色大小和位置，不要新增或删除任何元素。",
+        common_cfg["禁止"],
+    ])
+
+    return "\n".join(x for x in [head, common_text, diff_text, tail] if x.strip())
+
+
+def load_lines(ep: Path) -> dict:
+    """从 剧本/台词本.txt 读真实台词，返回 {镜头N: 台词}"""
+    import re
+    p = ep / "剧本" / "台词本.txt"
+    if not p.exists():
+        return {}
+    out = {}
+    for raw in p.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith(">"):
+            continue
+        m = re.match(r"^(镜头\d+)\s*\|\s*([^|]+?)\s*\|\s*(.*)$", line)
+        if m:
+            out[m.group(1)] = m.group(3).strip()
+    return out
+
+
+def generate_all(episode_dir: str, topic: str):
+    cfg = load_cfg()
+    cam = load_camera()
+    episode = load_episode(topic)
+    shots = merge_shots(cfg, episode)
+    ep = Path(episode_dir)
+    lines_map = load_lines(ep)
+
+    total = 0
+    for shot in shots:
+        folder = ep / shot["文件夹"]
+        folder.mkdir(parents=True, exist_ok=True)
+
+        for frame in ("首帧", "尾帧"):
+            prompt = assemble(cfg, shot, frame, topic, lines_map, cam)
+            (folder / f"{frame}.txt").write_text(prompt, encoding="utf-8")
+            total += len(prompt)
+            print(f"  ✓ {shot['文件夹']}/{frame}.txt  ({len(prompt)} 字符)")
+
+    print(f"\n✅ 完成 {len(shots) * 2} 个 prompt，共 {total} 字符")
+    print("   LLM token 消耗：≈0（全是模板变量替换）")
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("--episode", required=True)
+    p.add_argument("--topic", required=True)
+    args = p.parse_args()
+    print(f"正在生成《{args.topic}》所有首尾帧 prompt...\n")
+    generate_all(args.episode, args.topic)

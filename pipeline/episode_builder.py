@@ -1,0 +1,392 @@
+#!/usr/bin/env python3
+# ============================================================
+# 单集构建器 · 一个 YAML → 一整集产物
+#
+# 输入：config/剧集/{题目}.yaml   （本集唯一配置文件）
+# 输出：episodes_output/{题目}/
+#         ├── 剧本/{题目}剧本.md      （人读剧本）
+#         ├── 剧本/台词本.txt          （喂 TTS）
+#         ├── 剧本/语音生成任务清单.yaml
+#         ├── 剧本/图像生成任务清单.yaml
+#         ├── 剧本/视频生成任务清单.yaml
+#         ├── 分镜头脚本.md             （人读分镜）
+#         └── 镜头N/首帧.txt + 尾帧.txt （喂图像模型）
+#
+# 用法：
+#   python3 pipeline/episode_builder.py --topic 红楼梦
+#
+# 耗时 <1 秒，0 LLM token 消耗（台词是 YAML 里写好的）
+# ============================================================
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).parent.parent
+sys.path.insert(0, str(ROOT))
+
+from pipeline.roles import support_color  # noqa: E402
+
+EPISODES_DIR = ROOT / "config" / "剧集"
+OUTPUT_ROOT = ROOT / "episodes_output"
+SHOTS_CFG = ROOT / "config" / "镜头规则.yaml"
+
+# 角色标识 → 台词本代号（台词本里直接用中文标识）
+ROLE_CODE = {
+    "深度求索": "深度求索",
+    "月之暗面": "月之暗面",
+    "豆包": "豆包",
+    "智谱清言": "智谱清言",
+    "MiniMax": "MiniMax",
+}
+
+# 角色标识 → 中文名
+ROLE_CN = {
+    "深度求索": "深度求索",
+    "月之暗面": "月之暗面",
+    "豆包": "豆包",
+    "智谱清言": "智谱清言",
+    "MiniMax": "MiniMax",
+}
+
+
+def load_shots_cfg() -> dict:
+    return yaml.safe_load(SHOTS_CFG.read_text(encoding="utf-8"))
+
+
+def load_episode(topic: str) -> dict:
+    path = EPISODES_DIR / f"{topic}.yaml"
+    if not path.exists():
+        raise SystemExit(
+            f"❌ 找不到单集配置：{path}\n"
+            f"   每集一个 YAML。复制 config/剧集/_模板.yaml 改题目即可。"
+        )
+    return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+
+
+def ordered_seats(cfg: dict) -> list:
+    return sorted(cfg["座位"], key=lambda s: s["序号"])
+
+
+def screen_order(cfg: dict) -> list:
+    """正面镜头的画面顺序（从左到右）= 背镜头座次的镜像"""
+    return list(reversed(ordered_seats(cfg)))
+
+
+def resolve_hook(cfg: dict, shot: dict) -> dict:
+    """本镜头的挂接配置：episode 优先，景别默认兜底"""
+    hook = shot.get("挂接")
+    if hook is None:
+        hook = cfg["景别"].get(shot.get("景别", "特写"), {}).get(
+            "挂接配置", {"画面左挂接": 0, "画面右挂接": 0}
+        )
+    if isinstance(hook, str):
+        for combo in cfg.get("挂接组合", []):
+            if combo["名称"] == hook:
+                hook = combo
+                break
+    return {
+        "画面左挂接": int(hook.get("画面左挂接", 0)),
+        "画面右挂接": int(hook.get("画面右挂接", 0)),
+        "挂接说明": shot.get("挂接说明", ""),
+    }
+
+
+def neighbors_in_front_view(cfg: dict, char_id: str, left_n: int, right_n: int):
+    order = screen_order(cfg)
+    ids = [s["角色"] for s in order]
+    if char_id not in ids:
+        return [], []
+    i = ids.index(char_id)
+    left = ids[max(0, i - left_n):i] if left_n > 0 else []
+    right = ids[i + 1:i + 1 + right_n] if right_n > 0 else []
+    return left, right
+
+
+def hook_desc(cfg: dict, shot: dict) -> str:
+    """这个镜头的邻座挂接描述（人读）"""
+    if shot.get("拍摄方向", "正面") == "背镜头":
+        return "五人全部入画"
+    char_id = shot.get("说话人")
+    if not char_id:
+        return "无"
+    hook = resolve_hook(cfg, shot)
+    left, right = neighbors_in_front_view(
+        cfg, char_id, hook["画面左挂接"], hook["画面右挂接"]
+    )
+    cn = {c: ROLE_CN.get(c, c) for c in cfg.get("角色简写", {})}
+    parts = []
+    if left:
+        parts.append("画面左挂 " + "、".join(cn[c] for c in left))
+    if right:
+        parts.append("画面右挂 " + "、".join(cn[c] for c in right))
+    if not parts:
+        return "独角戏（只有主角入画）"
+    return "；".join(parts)
+
+
+def build_script_md(ep: dict, cfg: dict, topic: str) -> str:
+    """人读剧本"""
+    meta = ep.get("基本信息", {})
+    lines = [
+        f"# 《{topic}》· 五人打标 · 剧本",
+        "",
+        f"> 集号：{meta.get('集号', '')}　|　场景：{meta.get('场景', '打标室主场景')}",
+        f"> 目标时长：{meta.get('目标时长', '')} 秒　|　镜头数：{len(ep['镜头'])}",
+        "",
+        "---",
+        "",
+    ]
+    for shot in ep["镜头"]:
+        lines.append(f"## 镜头{shot['序号']} · {shot['人物']} · {shot['景别']}")
+        lines.append("")
+        lines.append(f"- **机位**：{shot.get('机位', '（按景别自动推断）')}"
+                     f"　|　**运镜**：{shot.get('镜头运动', '固定')}"
+                     f"　|　**节奏**：{shot.get('节奏档位', '—')}")
+        lines.append(f"- **挂接**：{hook_desc(cfg, shot)}")
+        lines.append(f"- **视角**：{shot.get('视角说明', '')}")
+        if shot.get("站姿"):
+            lines.append(f"- **站姿**：{shot.get('站姿说明', '站着')}")
+        lines.append("")
+        if shot.get("说话人"):
+            who = ROLE_CN.get(shot["说话人"], shot["说话人"])
+            if shot.get("说话人说明"):
+                who += f"（{shot['说话人说明']}）"
+            lines.append(f"**{who}**：")
+            lines.append("")
+            lines.append(f"> {shot['台词']}")
+            lines.append("")
+        else:
+            lines.append("（无台词，纯画面）")
+            lines.append("")
+        lines.append(f"- 首帧动作：{shot.get('动作_首帧', '')}")
+        lines.append(f"- 尾帧动作：{shot.get('动作_尾帧', '')}")
+        lines.append("")
+        lines.append("---")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def build_lines_txt(ep: dict) -> str:
+    """台词本（喂 TTS）"""
+    out = [
+        "# ============================================================",
+        "# 台词本 · 纯台词（pipeline/tts_generator.py 按这个格式解析）",
+        "# 格式：镜头号 | 角色标识 | 台词（角色标识＝中文名，如 深度求索）",
+        "# ============================================================",
+        "",
+    ]
+    for shot in ep["镜头"]:
+        code = ROLE_CODE.get(shot.get("说话人"), "无")
+        text = (shot.get("台词") or "").strip()
+        out.append(f"镜头{shot['序号']} | {code} | {text}")
+    out.append("")
+    return "\n".join(out)
+
+
+def build_storyboard_md(ep: dict, cfg: dict, topic: str) -> str:
+    """人读分镜头脚本"""
+    meta = ep.get("基本信息", {})
+    out = [
+        f"# 《{topic}》· 分镜头脚本",
+        "",
+        f"> 镜头数：{len(ep['镜头'])}　|　目标时长：{meta.get('目标时长', '')} 秒",
+        "",
+        "## 空间设定（全片通用）",
+        "",
+    ]
+    rules = cfg["空间铁律"]
+    out += [
+        f"- **座椅**：{rules['座椅']['类型']}，共 {rules['座椅']['数量']} 把",
+        f"- **数量约束**：{rules['座椅']['数量约束']}",
+        f"- **间距**：{rules['座椅']['间距']}",
+        f"- **朝向**：{rules['朝向']['基准朝向']}",
+        f"- **扭头规则**：{rules['朝向']['扭头规则']}",
+        "",
+        "## 座次表（背镜头从左到右）",
+        "",
+        "| 序号 | 角色 | 背镜头位置 | 正面镜头位置 | 身后背景 | 凳子颜色 |",
+        "|---|---|---|---|---|---|",
+    ]
+    for s in ordered_seats(cfg):
+        out.append(
+            f"| {s['序号']} | {ROLE_CN.get(s['角色'], s['角色'])} | {s['背镜头位置']} "
+            f"| {s['正面镜头位置']} | {s['身后背景']} | {s['凳子颜色']} |"
+        )
+
+    # ---- 应援色 ----
+    out += ["", "## 应援色（谁的凳子、谁的字幕）", "",
+            "| 角色 | 主色 | 凳子 | 字幕色 | 特效色 |", "|---|---|---|---|---|"]
+    for ident in ("深度求索", "月之暗面", "豆包", "智谱清言", "MiniMax"):
+        c = support_color(ident)
+        if not c:
+            continue
+        out.append(
+            f"| {ROLE_CN.get(ident, ident)} | {c.get('主色', '')} | {c.get('凳子颜色', '')} "
+            f"| {c.get('字幕颜色', '')}（{c.get('字幕代码', '')}） "
+            f"| {c.get('特效颜色', '')} |"
+        )
+
+    out += ["", "---", "", "## 镜头清单", ""]
+
+    # ---- 节奏编排 ----
+    rhythm = ep.get("节奏")
+    if rhythm:
+        out += ["### 节奏编排（起伏落伏）", ""]
+        out.append(f"- **曲线**：{rhythm.get('曲线', '')}")
+        if rhythm.get("设计意图"):
+            out.append(f"- **设计意图**：{rhythm['设计意图'].strip()}")
+        out.append("")
+        out.append("| 镜头 | 人物 | 机位 | 运镜 | 节奏档位 |")
+        out.append("|---|---|---|---|---|")
+        for shot in ep["镜头"]:
+            out.append(
+                f"| {shot['序号']} | {shot['人物']} | {shot.get('机位', '自动')} "
+                f"| {shot.get('镜头运动', '固定')} | {shot.get('节奏档位', '—')} |"
+            )
+        out += ["", "---", ""]
+
+    for shot in ep["镜头"]:
+        out += [
+            f"### 镜头{shot['序号']} · {shot['人物']} · {shot['景别']}",
+            "",
+            f"- **文件夹**：`{shot['文件夹']}/`",
+            f"- **机位**：{shot.get('机位', '（按景别自动推断）')} — {shot.get('视角说明', '')}",
+            f"- **拍摄方向**：{shot.get('拍摄方向', '正面')}",
+            f"- **运镜**：{shot.get('镜头运动', '固定')}",
+            f"- **节奏档位**：{shot.get('节奏档位', '—')}",
+            f"- **挂接**：{hook_desc(cfg, shot)}"
+            + (f"（{shot['挂接说明']}）" if shot.get("挂接说明") else ""),
+            f"- **动作**：{shot.get('动作_首帧', '')} → {shot.get('动作_尾帧', '')}",
+        ]
+        if shot.get("特效_尾帧") and shot["特效_尾帧"] != "无":
+            out.append(f"- **特效**：{shot['特效_尾帧']}")
+        if shot.get("说话人"):
+            out.append(f"- **台词**：{shot['台词']}")
+        out += [
+            f"- **首尾帧**：`{shot['文件夹']}/首帧.txt` · `{shot['文件夹']}/尾帧.txt`",
+            "",
+        ]
+    return "\n".join(out)
+
+
+def build_voice_tasks(ep: dict) -> str:
+    """语音生成任务清单（机器读）"""
+    tasks = []
+    for shot in ep["镜头"]:
+        code = ROLE_CODE.get(shot.get("说话人"))
+        if not code:
+            continue
+        c = support_color(code) or {}
+        tasks.append({
+            "镜头": shot["序号"],
+            "文件夹": shot["文件夹"],
+            "角色标识": code,
+            "台词": shot.get("台词", ""),
+            "输出": f"{shot['文件夹']}/配音.wav",
+            "字幕颜色": c.get("字幕颜色", ""),
+            "字幕颜色代码": c.get("字幕代码", ""),
+            "字幕底色代码": c.get("字幕底色代码", ""),
+        })
+    return yaml.safe_dump(
+        {"引擎": "edge-tts", "音色来源": "config/角色/*.yaml 的配音段",
+         "字幕颜色来源": "config/角色/*.yaml 的应援色段",
+         "任务": tasks},
+        allow_unicode=True, sort_keys=False
+    )
+
+
+def build_image_tasks(ep: dict, topic: str) -> str:
+    """图像生成任务清单（机器读）"""
+    tasks = []
+    for shot in ep["镜头"]:
+        tasks.append({
+            "镜头": shot["序号"],
+            "文件夹": shot["文件夹"],
+            "机位": shot.get("机位", ""),
+            "节奏档位": shot.get("节奏档位", ""),
+            "首帧prompt": f"{shot['文件夹']}/首帧.txt",
+            "尾帧prompt": f"{shot['文件夹']}/尾帧.txt",
+            "首帧输出": f"{shot['文件夹']}/首帧.jpg",
+            "参考图": "assets/images/场景/打标室/base.png",
+            "尺寸": "2560x1440",
+        })
+    return yaml.safe_dump(
+        {"引擎": "trae-builtin/GenerateImage",
+         "说明": "只生成首帧；尾帧prompt保留做参考，不作插值约束",
+         "尺寸": "2560x1440", "任务": tasks},
+        allow_unicode=True, sort_keys=False
+    )
+
+
+def build_video_tasks(ep: dict) -> str:
+    """视频生成任务清单（机器读）"""
+    tasks = []
+    for shot in ep["镜头"]:
+        tasks.append({
+            "镜头": shot["序号"],
+            "文件夹": shot["文件夹"],
+            "机位": shot.get("机位", ""),
+            "镜头运动": shot.get("镜头运动", "固定"),
+            "输入首帧": f"{shot['文件夹']}/首帧.jpg",
+            "输出视频": f"{shot['文件夹']}/镜头视频.mp4",
+            "分辨率": "720p", "比例": "16:9",
+            "时长": "omit-use-default",
+        })
+    return yaml.safe_dump(
+        {"引擎": "trae-builtin/GenerateVideo",
+         "模式": "image-to-video-from-start（只传首帧）",
+         "提示": "严格以<图片1>作为画面起始帧，保持场景、房间布局、角色造型、配色、画风完全不变",
+         "运镜说明": "镜头运动写在各镜头 首帧.txt 的 [镜头运动] 段，生成视频时按它描述运动",
+         "任务": tasks},
+        allow_unicode=True, sort_keys=False
+    )
+
+
+def build(topic: str):
+    cfg = load_shots_cfg()
+    ep = load_episode(topic)
+
+    if not ep.get("镜头"):
+        raise SystemExit(f"❌ config/剧集/{topic}.yaml 里没有「镜头」段")
+
+    out_dir = OUTPUT_ROOT / topic
+    script_dir = out_dir / "剧本"
+    script_dir.mkdir(parents=True, exist_ok=True)
+
+    written = []
+
+    def put(path: Path, content: str):
+        path.write_text(content, encoding="utf-8")
+        written.append(path)
+
+    put(script_dir / f"{topic}剧本.md", build_script_md(ep, cfg, topic))
+    put(script_dir / "台词本.txt", build_lines_txt(ep))
+    put(script_dir / "语音生成任务清单.yaml", build_voice_tasks(ep))
+    put(script_dir / "图像生成任务清单.yaml", build_image_tasks(ep, topic))
+    put(script_dir / "视频生成任务清单.yaml", build_video_tasks(ep))
+    put(out_dir / "分镜头脚本.md", build_storyboard_md(ep, cfg, topic))
+
+    # 镜头文件夹
+    for shot in ep["镜头"]:
+        (out_dir / shot["文件夹"]).mkdir(parents=True, exist_ok=True)
+
+    print(f"✅ 《{topic}》构建完成：{len(written)} 个文件")
+    for p in written:
+        print(f"   · {p.relative_to(ROOT)}")
+
+    # 顺带生成首尾帧 prompt
+    sys.path.insert(0, str(ROOT))
+    from pipeline.prompt_engine import generate_all
+    generate_all(str(out_dir), topic)
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("--topic", required=True, help="题目，比如 红楼梦")
+    args = p.parse_args()
+    print(f"正在构建《{args.topic}》...\n")
+    build(args.topic)

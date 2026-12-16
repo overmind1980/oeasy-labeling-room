@@ -1,0 +1,124 @@
+# ============================================================
+# 《打标室的日常》· .gitignore
+#
+# ⚠️ 头号原则：密钥永远不进仓库
+#
+#   这个项目【当前不需要任何 API Key】——
+#   图像/视频走 Trae 内置工具，语音走 edge-tts（免费免 Key）。
+#   所以仓库里本来就不该有任何密钥。
+#
+#   下面这些规则是「防着人后来手滑加进去」的：
+#   有人本地配了 key 想跑自己的引擎，结果一 git add 全推上去了。
+#   所以宁多勿漏。
+# ============================================================
+
+# ---------- 密钥与凭据（绝对不能提交）----------
+api_keys.yaml
+api_keys.yml
+api_keys.*.yaml
+api_keys.*.yml
+*.secret
+*.secrets
+*.key
+*.pem
+*.p12
+*.pfx
+*.keystore
+.env
+.env.*
+!.env.example
+credentials.json
+service-account*.json
+secrets/
+*.token
+
+# 火山引擎 / 豆包 / 方舟 的 Access Token
+# ⚠️ 那些 Token 是 36 位 uuid 形态，正则很难穷举，
+#    所以这里改成按目录/文件名排除相关的配置。
+#    （本项目已废弃火山方案，正常情况下这些目录根本不存在。）
+config/**/*volc*
+config/**/*ark*
+config/**/*火山*
+config/**/*方舟*
+
+# ---------- 生成的产物（可重新生成，不进仓库）----------
+# 图片 / 视频 / 音频 都是生成物，且体积大
+episodes_output/**/*.jpg
+episodes_output/**/*.jpeg
+episodes_output/**/*.png
+episodes_output/**/*.webp
+episodes_output/**/*.mp4
+episodes_output/**/*.mov
+episodes_output/**/*.wav
+episodes_output/**/*.mp3
+episodes_output/**/*.m4a
+episodes_output/**/*.aac
+
+# 但保留 prompt 和脚本（小、且能当样本）
+!episodes_output/**/首帧.txt
+!episodes_output/**/尾帧.txt
+!episodes_output/**/分镜头脚本.md
+!episodes_output/**/剧本/*.md
+!episodes_output/**/剧本/*.txt
+
+# 剪映工程（每个人的剪映目录不一样，不该进仓库）
+episodes_output/**/剪映草稿/
+episodes_output/**/成片/
+
+# 老式的输出目录
+episodes/
+pipeline/renders/
+renders/
+output/
+
+# ---------- Python ----------
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ---------- Node ----------
+node_modules/
+npm-debug.log*
+yarn-error.log*
+.pnpm-store/
+
+# ---------- macOS / IDE ----------
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# ---------- 编辑器临时文件 ----------
+*.tmp
+*.bak
+*.orig
+*.rej
+.DS_Store
+
+# ---------- 本地配置覆盖（个人调参用，不该共享）----------
+config/*.local.yaml
+config/*.local.yml
+config/角色/*.local.yaml
+config/剧集/*.local.yaml
+
+# ---------- 系统 ----------
+Thumbs.db
+ehthumbs.db
+Desktop.ini
