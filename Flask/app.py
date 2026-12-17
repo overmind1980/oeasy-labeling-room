@@ -320,6 +320,8 @@ def api_pipeline(ep):
             "说明": "对每个镜头调 GenerateVideo，串行，一个一个来。\n"
                     "只传首帧，让视频模型从首帧起动；prompt 直接读 视频提示词.txt 全文（已去台词/方言）。\n"
                     "⚠️ duration 参数有序列化 bug，传了会报 validation failed，用默认值 5 秒。\n"
+                    "⚠️ 视频不需要声音：生成完跑 python3 pipeline/video_mute.py 去掉 mp4 自带音轨，"
+                    "成片声音只来自 配音.wav。\n"
                     "⚠️ 不要把 首帧.txt 里的台词原文 / 方言词粘进视频 prompt，会触发内容安全审核"
                     "（code=2001 video security check failed）——harness 已自动生成安全版 视频提示词.txt，"
                     "并由 video_prompt_guard.py 自检把关。",

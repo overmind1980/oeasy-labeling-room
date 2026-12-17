@@ -720,7 +720,8 @@ def video_prompt(cfg: dict, shot: dict, topic: str, cam: dict = None) -> str:
         out.append("本镜头是画外音：画面里的角色嘴巴闭合、保持安静，不要对口型。")
     else:
         out.append("本镜头角色开口说话：嘴巴随说话节奏自然开合，表情和头部有轻微的自然动作。")
-        out.append("画面里不要出现任何文字、字幕、字母、水印。")
+    out.append("整段视频保持无声：不要生成任何声音、音乐、音效或人声。")
+    out.append("画面里不要出现任何文字、字幕、字母、水印。")
 
     out += ["", "[约束]", common_cfg["禁止"], "背景保持静止不变。无文字水印，无镜头转场。", ""]
     text = "\n".join(out)

@@ -118,6 +118,14 @@
     自检脚本: pipeline/video_prompt_guard.py
     自检命令: "python3 pipeline/video_prompt_guard.py --episode episodes_output/{题目}"
     自动自检: true
+  # ⚠️ GenerateVideo 一定会给视频配一条音轨，而且是模型自己编的「不相关语音」。
+  #    成片的声音只认 镜头N/配音.wav（Step 2 的 TTS）：
+  #      · 提示词里写明「整段视频保持无声」
+  #      · 生成完用 video_mute.py 把 mp4 的音轨去掉（无损，只留画面）
+  #      · 剪映草稿里视频片段 volume = 0；ffmpeg 兜底只取 [i:v]，音频轨读 配音.wav
+  音轨: "静音：视频自带音轨一律丢弃，成片声音只来自 配音.wav"
+  去音轨脚本: pipeline/video_mute.py
+  去音轨命令: "python3 pipeline/video_mute.py --episode episodes_output/{题目}"
   分辨率: 720p
   比例: "16:9"
   # ⚠️ duration 参数实测有序列化 bug，传了会报 validation failed

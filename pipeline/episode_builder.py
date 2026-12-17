@@ -447,6 +447,8 @@ def build_video_tasks(ep: dict) -> str:
          "视频prompt来源": "每镜的 视频提示词.txt（安全版：不含台词原文/方言/口音，唯一允许喂给 GenerateVideo 的 prompt）",
          "⚠️禁止": "不要把 首帧.txt 或台词原文、方言词粘进视频 prompt（触发安全审核 code=2001）",
          "⚠️自查": "python3 pipeline/video_prompt_guard.py --episode episodes_output/{题目}",
+         "音轨": "视频不需要声音——GenerateVideo 自带的音轨一律丢弃；成片声音只来自 各镜头 配音.wav",
+         "⚠️去音轨": "视频生成完后跑 python3 pipeline/video_mute.py --episode episodes_output/{题目}",
          "任务": tasks},
         allow_unicode=True, sort_keys=False
     )

@@ -17,6 +17,7 @@
   → Step 2: python3 pipeline/tts_generator.py → 6 条配音.wav + 真实时长
   → Step 3: Agent 调 GenerateImage → 每个镜头 首帧.jpg（只生成首帧）
   → Step 4: Agent 调 GenerateVideo → 每个镜头 镜头视频.mp4（首帧 → 视频）
+            再跑 python3 pipeline/video_mute.py → 去掉视频自带音轨（成片声音只认 配音.wav）
   → Step 5: python3 pipeline/jianying_generator.py → 剪映 12 原生草稿（draft_info.json）
             （退出剪映后）python3 pipeline/jianying_install.py → 装进剪映草稿列表
 ```

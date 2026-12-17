@@ -362,7 +362,9 @@ def _video_segment(mid: str, mat_id: str, start_us: int, dur_us: int,
     return {
         "id": mid, "desc": "", "state": 0, "speed": 1, "is_loop": False,
         "is_tone_modify": False, "reverse": False, "intensifies_audio": False,
-        "cartoon": False, "volume": 0.55, "last_nonzero_volume": 1, "material_id": mat_id,
+        # ⚠️ 视频自带的音轨一律静音：GenerateVideo 会自己编一段不相关的语音，
+        #    成片的声音只认 镜头N/配音.wav（独立音频轨）
+        "cartoon": False, "volume": 0, "last_nonzero_volume": 0, "material_id": mat_id,
         "render_index": 0, "enable_lut": True, "enable_adjust": True, "enable_hsl": False,
         "visible": True, "group_id": "", "enable_color_curves": True, "track_render_index": 0,
         "enable_color_wheels": True, "track_attribute": 0, "is_placeholder": False,
@@ -805,9 +807,40 @@ def build_jianying_draft(episode_dir: str):
             p.unlink()
 
     # ========== 写 ffmpeg 兜底合成脚本 ==========
+    # ⚠️ 只取 镜头视频.mp4 的画面，绝不取它自带的音轨——
+    #    GenerateVideo 会自己编一段不相关的语音，成片声音全部来自 配音.wav；
+    #    没台词的镜头补一段静音，保证拼接的时长对齐。
     n = len(shots)
-    inputs = " \\\n  ".join(f'-i "../{s["folder"]}/镜头视频.mp4"' for s in shots)
-    streams = "".join(f"[{i}:v][{i}:a]" for i in range(n))
+    in_args = []
+    in_idx = 0
+    norm_parts = []
+    concat_labels = []
+    for i, s in enumerate(shots):
+        d = s["duration"]
+        in_args.append(f'-i "../{s["folder"]}/镜头视频.mp4"')
+        v_idx = in_idx
+        in_idx += 1
+        norm_parts.append(
+            f"[{v_idx}:v]scale=1920:1080:force_original_aspect_ratio=decrease,"
+            f"pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,"
+            f"trim=duration={d:.2f},setpts=PTS-STARTPTS[v{i}]"
+        )
+        if (ep / s["folder"] / "配音.wav").exists():
+            in_args.append(f'-i "../{s["folder"]}/配音.wav"')
+            a_idx = in_idx
+            in_idx += 1
+            norm_parts.append(
+                f"[{a_idx}:a]aresample=48000,apad,atrim=duration={d:.2f},"
+                f"asetpts=PTS-STARTPTS[a{i}]"
+            )
+        else:
+            norm_parts.append(
+                f"anullsrc=r=48000:cl=stereo,atrim=duration={d:.2f},asetpts=PTS-STARTPTS[a{i}]"
+            )
+        concat_labels.append(f"[v{i}][a{i}]")
+    norm_parts.append("".join(concat_labels) + f"concat=n={n}:v=1:a=1[cv][a]")
+    inputs = " \\\n  ".join(in_args)
+    streams = ";\\\n    ".join(norm_parts) + ";\\\n    "
 
     # ---- 烧录字幕的 drawtext 滤镜链 ----
     # 剪映里字幕是独立文本轨；ffmpeg 兜底没有文本轨，只能烧进画面。
@@ -873,12 +906,14 @@ def build_jianying_draft(episode_dir: str):
 cd "$(dirname "$0")"
 OUTPUT="红楼梦-最终成片.mp4"
 
-# 把 {n} 个镜头视频按顺序拼接（每个镜头都有配音轨），
+# 把 {n} 个镜头视频按顺序拼接：
+#   画面 = 镜头视频.mp4（不含它自带的音轨）
+#   声音 = 配音.wav（没台词的镜头补静音）
 # 再把字幕和片尾卡烧进画面
 ffmpeg -y \\
   {inputs} \\
   -filter_complex "\\
-    {streams}concat=n={n}:v=1:a=1[cv][a];\\
+    {streams}\\
     {drawtext_chain}\\
     {final_v}[a]\\
   " \\
