@@ -37,7 +37,7 @@
 
 | 环节 | 模型/工具 | 定位 | 要密钥吗 |
 |---|---|---|---|
-| **编排与推理** | DeepSeek-V4.1-Flash（TraeCode Agent） | 写集配置、调图像/视频工具 | ❌ 不用 |
+| **编排与推理** | MiniMax-M3.1-Flash（TraeCode Agent） | 写集配置、调图像/视频工具 | ❌ 不用 |
 | **图像生成** | Trae 内置 `GenerateImage` | 文生图，3D 软萌卡通 | ❌ 不用 |
 | **视频生成** | Trae 内置 `GenerateVideo` | 首帧转视频（image-to-video） | ❌ 不用 |
 | **语音合成** | edge-tts（微软 Edge 在线 TTS） | 免费 TTS，14 个中文音色 | ❌ 不用 |
