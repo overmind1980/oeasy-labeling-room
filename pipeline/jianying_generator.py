@@ -457,8 +457,9 @@ def build_native_draft(ep: Path, shots: list, text_segments: list,
     missing_videos = []
 
     for shot in shots:
+        # 时间单位一律是微秒：start_ms 是毫秒 → ×1000；duration 是秒 → ×1_000_000
         start_us = int(shot["start_ms"] * 1000)
-        dur_us = int(shot["duration"] * 1000)
+        dur_us = int(round(shot["duration"] * 1_000_000))
         folder = ep / shot["folder"]
 
         # ---- 视频 ----
