@@ -68,6 +68,9 @@ def load_shots(ep: Path, lines_text: str, durations: dict) -> list:
             "duration": dur,
             "text": text,
             "role": role,
+            # 发声方式：本人开口 / 画外音 —— 字幕表里要标清楚
+            "mode": ("画外音" if s.get("拍摄方向", "正面") == "背镜头"
+                     else (s.get("说话人说明") or "本人开口")),
         })
 
     # ============ 时长分配 ============
@@ -325,7 +328,8 @@ fi
     color_rows = "\n".join(
         f"| {s['material_id'].replace('text_', '')} | "
         f"{next((sh['role'] for sh in shots if sh['id'] == s['material_id'].replace('text_', '')), '')} | "
-        f"{s['style']['font_family']} | {s['style']['color']} | {s['content'][:24]} |"
+        f"{next((sh.get('mode', '') for sh in shots if sh['id'] == s['material_id'].replace('text_', '')), '')} | "
+        f"{s['style']['font_family']} | {s['style']['color']} | {s['content']} |"
         for s in text_segments
     )
     readme = f'''# 《红楼梦》剪映草稿 · 导入说明
@@ -350,14 +354,15 @@ fi
 
 ## ⭐ 字幕 = 角色名 + 专属字体 + 应援色
 
-每条字幕长这样：**鲸鱼：一、贾史王薛四大家族构成的社交网络——**
+每条字幕长这样：**鲸鱼：等一下儿——一、贾史王薛四大家族，贼复杂！**
 
-- **名字前缀**：用观众熟悉的外号（鲸鱼/月亮/豆包/天平/章鱼）
+- **名字前缀**：用观众熟悉的外号（鲸鱼/月亮/豆包/天平/章鱼）——**这个前缀就是"谁在说话"**
+- **冒号后面**：该角色本镜的配音原文，一个字不差
 - **字体**：每个角色一套专属字体，看一眼字体就知道谁在说话
 - **颜色**：该角色的应援色（相当于偶像的应援色）
 
-| 镜头 | 角色 | 字体 | 字幕色 | 字幕 |
-|---|---|---|---|---|
+| 镜头 | 角色 | 发声方式 | 字体 | 字幕色 | 字幕（= 配音原文） |
+|---|---|---|---|---|---|
 {color_rows}
 
 > 字体/名字权威来源：`config/角色/*.yaml` 的「字幕」段

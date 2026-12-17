@@ -604,8 +604,19 @@ def diff_block(cfg: dict, shot: dict, frame: str, lines_map: dict, topic: str = 
 
     real_line = lines_map.get(f"镜头{shot['序号']}", "")
     if real_line and shot["说话人"]:
-        who = "画面外音" if shot.get("拍摄方向", "正面") == "背镜头" else "角色正在说"
-        out.append(f"台词（{who}）：{real_line}")
+        speaker = shot["说话人"]
+        # 说清三件事：是谁在说、是对着谁说/是不是画外音、说的具体文本
+        if shot.get("拍摄方向", "正面") == "背镜头":
+            mode = "画外音（本人不出镜，只闻其声）"
+        elif shot.get("说话人说明"):
+            mode = shot["说话人说明"]
+        else:
+            mode = "角色本人开口说话（嘴巴要动）"
+        out.append(f"[本镜配音]")
+        out.append(f"说话人：{speaker}")
+        out.append(f"发声方式：{mode}")
+        out.append(f"台词原文：「{real_line}」")
+        out.append("（这是本镜头唯一需要配的音，字要念准，一个字都不能改）")
 
     out.append("")
     return "\n".join(out)

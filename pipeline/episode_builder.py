@@ -28,7 +28,7 @@ import yaml
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
 
-from pipeline.roles import load_roles, support_color  # noqa: E402
+from pipeline.roles import load_roles, subtitle_style, support_color, voice_cfg  # noqa: E402
 
 EPISODES_DIR = ROOT / "config" / "剧集"
 OUTPUT_ROOT = ROOT / "episodes_output"
@@ -196,18 +196,25 @@ def build_script_md(ep: dict, cfg: dict, topic: str) -> str:
                 lines.append(f"- **语气**：{tag}")
         lines.append("")
         if shot.get("说话人"):
-            who = ROLE_CN.get(shot["说话人"], shot["说话人"])
+            sp = shot["说话人"]
+            sub = subtitle_style(sp)
+            vf = voice_cfg(sp)
+            who = ROLE_CN.get(sp, sp)
             if shot.get("说话人说明"):
                 who += f"（{shot['说话人说明']}）"
             lines.append(f"**{who}**：")
             lines.append("")
             lines.append(f"> {shot['台词']}")
             lines.append("")
+            lines.append(f"- 字幕显示为：**{sub.get('名字', sp)}：{shot['台词']}**")
+            lines.append(f"- 配音：{vf.get('音色名称', '')}（{vf.get('音色', '')}，"
+                         f"语速 {vf.get('语速', '')}，音调 {vf.get('音调', '')}）")
+            lines.append("")
         else:
             lines.append("（无台词，纯画面）")
             lines.append("")
-        lines.append(f"- 首帧动作：{shot.get('动作_首帧', '')}")
-        lines.append(f"- 尾帧动作：{shot.get('动作_尾帧', '')}")
+        lines.append(f"- 首帧动作：{shot.get('动作_首帧', '').replace('{题目}', topic)}")
+        lines.append(f"- 尾帧动作：{shot.get('动作_尾帧', '').replace('{题目}', topic)}")
         lines.append("")
         lines.append("---")
         lines.append("")
@@ -276,6 +283,30 @@ def build_storyboard_md(ep: dict, cfg: dict, topic: str) -> str:
 
     out += ["", "---", "", "## 镜头清单", ""]
 
+    # ---- 对白表：谁说的、说了什么、用什么音色 ----
+    out += ["### 对白表（本集全部配音）", "",
+            "| 镜头 | 说话人 | 字幕显示名 | 音色 | 发声方式 | 台词原文 |",
+            "|---|---|---|---|---|---|"]
+    for shot in ep["镜头"]:
+        sp = shot.get("说话人")
+        line = (shot.get("台词") or "").strip()
+        if not sp or not line:
+            continue
+        sub = subtitle_style(sp)
+        vf = voice_cfg(sp)
+        if shot.get("拍摄方向", "正面") == "背镜头":
+            mode = "画外音"
+        else:
+            mode = shot.get("说话人说明") or "本人开口"
+        out.append(
+            f"| {shot['序号']} | {ROLE_CN.get(sp, sp)} "
+            f"| {sub.get('名字', sp)} "
+            f"| {vf.get('音色名称', '')}（{vf.get('音色', '')}） "
+            f"| {mode} | {line} |"
+        )
+    out.append("")
+
+
     # ---- 节奏编排 ----
     rhythm = ep.get("节奏")
     if rhythm:
@@ -304,12 +335,25 @@ def build_storyboard_md(ep: dict, cfg: dict, topic: str) -> str:
             f"- **节奏档位**：{shot.get('节奏档位', '—')}",
             f"- **挂接**：{hook_desc(cfg, shot)}"
             + (f"（{shot['挂接说明']}）" if shot.get("挂接说明") else ""),
-            f"- **动作**：{shot.get('动作_首帧', '')} → {shot.get('动作_尾帧', '')}",
+            f"- **动作**：{shot.get('动作_首帧', '').replace('{题目}', topic)} → "
+            f"{shot.get('动作_尾帧', '').replace('{题目}', topic)}",
         ]
         if shot.get("特效_尾帧") and shot["特效_尾帧"] != "无":
             out.append(f"- **特效**：{shot['特效_尾帧']}")
         if shot.get("说话人"):
-            out.append(f"- **台词**：{shot['台词']}")
+            sp = shot["说话人"]
+            sub = subtitle_style(sp)
+            vf = voice_cfg(sp)
+            who = ROLE_CN.get(sp, sp)
+            if shot.get("说话人说明"):
+                who += f"（{shot['说话人说明']}）"
+            out.append(f"- **说话人**：{who}")
+            out.append(f"- **字幕显示为**：{sub.get('名字', sp)}：{shot['台词']}")
+            out.append(f"- **配音音色**：{vf.get('音色名称', '')}"
+                       f"（{vf.get('音色', '')}，语速 {vf.get('语速', '')}）")
+            out.append(f"- **台词原文**：「{shot['台词']}」")
+        else:
+            out.append("- **说话人**：无（本镜头无配音）")
         out += [
             f"- **首尾帧**：`{shot['文件夹']}/首帧.txt` · `{shot['文件夹']}/尾帧.txt`",
             "",
@@ -325,10 +369,17 @@ def build_voice_tasks(ep: dict) -> str:
         if not code:
             continue
         c = support_color(code) or {}
+        sub = subtitle_style(code)
+        vf = voice_cfg(code)
         tasks.append({
             "镜头": shot["序号"],
             "文件夹": shot["文件夹"],
             "角色标识": code,
+            "字幕显示名": sub.get("名字", code),
+            "音色名称": vf.get("音色名称", ""),
+            "音色": vf.get("音色", ""),
+            "语速": vf.get("语速", ""),
+            "音调": vf.get("音调", ""),
             "台词": shot.get("台词", ""),
             "输出": f"{shot['文件夹']}/配音.wav",
             "字幕颜色": c.get("字幕颜色", ""),
@@ -370,7 +421,8 @@ def build_video_tasks(ep: dict) -> str:
     """视频生成任务清单（机器读）"""
     tasks = []
     for shot in ep["镜头"]:
-        tasks.append({
+        sp = shot.get("说话人")
+        task = {
             "镜头": shot["序号"],
             "文件夹": shot["文件夹"],
             "机位": shot.get("机位", ""),
@@ -379,7 +431,21 @@ def build_video_tasks(ep: dict) -> str:
             "输出视频": f"{shot['文件夹']}/镜头视频.mp4",
             "分辨率": "720p", "比例": "16:9",
             "时长": "omit-use-default",
-        })
+        }
+        # 本镜头谁在说话、说了什么——视频模型必须知道嘴型对应哪句配音
+        if sp and (shot.get("台词") or "").strip():
+            vf = voice_cfg(sp)
+            task["说话人"] = sp
+            task["发声方式"] = (
+                "画外音" if shot.get("拍摄方向", "正面") == "背镜头"
+                else (shot.get("说话人说明") or "本人开口")
+            )
+            task["台词原文"] = shot["台词"]
+            task["配音音色"] = f"{vf.get('音色名称', '')}（{vf.get('音色', '')}）"
+        else:
+            task["说话人"] = "无"
+            task["台词原文"] = ""
+        tasks.append(task)
     return yaml.safe_dump(
         {"引擎": "trae-builtin/GenerateVideo",
          "模式": "image-to-video-from-start（只传首帧）",
