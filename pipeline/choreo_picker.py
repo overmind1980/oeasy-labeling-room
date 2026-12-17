@@ -18,6 +18,9 @@
 #   · 动作/特效：从说话人角色 YAML 的 动作/特效 池里抽
 #   · 单人_特写可以连续（95% 就是会连续），但运镜/邻座方向/反应词要变
 #   · 跨集去重：不做（用户明确说算了），只靠权重 + 种子自然变化
+#   · 发言顺序：推进/高潮的说话人由随机种子抽签决定，不按座次轮流
+#   · 观点分工：每个角色 YAML 的 说话.观点角度 / 切入方式 写进骨架，
+#               并要求首位定调、中间承接上一位、末位收束成统一整体
 #
 # 用法：
 #   python3 pipeline/choreo_picker.py --topic 西游记
@@ -347,6 +350,41 @@ def build_skeleton(topic: str, seed: int, n_shots: int) -> dict:
                                  new_cam, s["镜头运动"], cam_cfg, shoot_cfg,
                                  roles, order, all_ids, dir_w)
 
+    # ── 讨论线索：随机顺序 + 各具特色的观点角度 + 收束成统一整体 ──
+    speak_shots = [s for s in shots
+                   if s["说话人"] and s["节奏档位"] in ("推进", "高潮")]
+    for i, s in enumerate(speak_shots):
+        sp = s["说话人"]
+        talk = (roles.get(sp) or {}).get("说话") or {}
+        angle = talk.get("观点角度") or "（该角色 YAML 未写 观点角度）"
+        approach = talk.get("切入方式") or "（该角色 YAML 未写 切入方式）"
+        prev_sp = speak_shots[i - 1]["说话人"] if i > 0 else None
+        if i == 0:
+            task = (f"定调：亮出「{angle}」这一角度，把题目拆开，"
+                    "结尾把话头抛给下一位，让人想接")
+            carry = "开场第一句，直接给出本集第一个角度"
+        elif i < len(speak_shots) - 1:
+            task = (f"承接 {prev_sp} 的角度（同意 / 补充 / 反驳都行），"
+                    f"再用自己的角度往前推一步，把话头递给下一位")
+            carry = f"接 {prev_sp} 的话头——先点他一句，再转自己这一味"
+        else:
+            task = ("收束：先归拢前面几位的角度，再把它们合成一个统一判断，"
+                    "给全集落一个共同结论，不要各说各话")
+            carry = f"接 {prev_sp} 的话头，并负责把整段讨论收成一个整体"
+        s["观点角度"] = angle
+        s["切入方式"] = approach
+        s["承接上一位"] = carry
+        s["发言任务"] = task
+
+    for s in shots:
+        if s["节奏档位"] == "回落" and s["说话人"]:
+            s["发言任务"] = "收尾：用系列固定画外音关掉本集讨论，留一个下一集的钩子"
+
+    speak_order_list = [s["说话人"] for s in speak_shots]
+    angle_map = {s["说话人"]: s["观点角度"] for s in speak_shots}
+    if angle_map:
+        last_speaker = speak_order_list[-1] if speak_order_list else ""
+
     # 节奏分组
     groups = {"铺陈镜头": [], "推进镜头": [], "高潮镜头": [], "回落镜头": []}
     for s in shots:
@@ -365,7 +403,24 @@ def build_skeleton(topic: str, seed: int, n_shots: int) -> dict:
             "挂接人数由机位的主体数量决定；有邻座就必抽邻座反应（表态度）",
             "动作/特效/表情从说话人角色 YAML 的池子里抽",
             "单人_特写可连续，但运镜/挂接方向/邻座反应要变化",
+            "发言顺序由随机种子抽签，不按座次轮流；换 seed 就换顺序",
         ],
+        # ── 讨论线索：一集是一个多角度但统一的整体 ──
+        "讨论线索": {
+            "主线": (
+                f"同一道题目，{len(speak_order_list)} 个人 {len(angle_map)} 个角度，"
+                "各具特色、互相承接或反驳，最后收成同一个整体判断"
+                "——不是五段各说各话的自我介绍"
+            ),
+            "发言顺序": speak_order_list,
+            "顺序说明": "由随机种子抽签决定（不按座次轮流）；换种子会换顺序，换题目会换顺序",
+            "角度分工": angle_map,
+            "收束": (
+                f"最后发言的 {last_speaker} 负责归拢前面所有角度、合成统一判断；"
+                "回落镜头用豆包画外音「好了收工！下一个题目。」收尾"
+                if angle_map else ""
+            ),
+        },
         "节奏": {
             "曲线": "铺陈 → 推进 → 高潮 → 回落",
             "铺陈镜头": groups["铺陈镜头"],
@@ -375,7 +430,8 @@ def build_skeleton(topic: str, seed: int, n_shots: int) -> dict:
         },
         "说明": (
             "这是骨架建议，不是成片配置。照着它写 config/剧集/{题目}.yaml：\n"
-            "  · 补上每个镜头的台词（互相有反应）\n"
+            "  · 补上每个镜头的台词：按「观点角度 / 切入方式 / 发言任务 / 承接上一位」写——\n"
+            "      每人只说自己那一味角度，但要接住上一位，末位把大家收成一个统一整体\n"
             "  · 把 动作词建议 / 表情建议 / 特效词建议 展开成 动作_首帧 / 动作_尾帧 / 特效_尾帧 的文字描述\n"
             "  · 邻座反应建议 写进 挂接说明，或直接由 prompt_engine 从角色 YAML 的邻座反应池自动注入\n"
             "  · 收尾镜头保持豆包画外音「好了收工！下一个题目。」"
@@ -401,6 +457,8 @@ def main():
     header = (
         f"# 镜头骨架建议 · {args.topic}\n"
         f"# 由 pipeline/choreo_picker.py 生成（随机种子 {seed}）\n"
+        f"# 发言顺序随机抽签；每人按自己的「观点角度 / 切入方式」发言，\n"
+        f"# 中间接住上一位、末位收束成统一整体（见下方「讨论线索」）\n"
         f"# 用法：照骨架写 config/剧集/{args.topic}.yaml，补台词、展开动作描述\n"
         f"# 重新抽一次：python3 pipeline/choreo_picker.py --topic {args.topic} --seed <数字>\n"
         "# ============================================================\n"
@@ -418,6 +476,11 @@ def main():
             nb = " 邻座反应: " + "、".join(s["邻座反应建议"].keys())
         print(f"  {s['序号']:02d} {s['节奏档位']} {s['机位']} / {s['镜头运动']} / {s['景别']} "
               f"| 主角 {sp}{nb}")
+    clue = sk.get("讨论线索") or {}
+    if clue.get("发言顺序"):
+        print("\n  发言顺序（随机）: " + " → ".join(clue["发言顺序"]))
+        for who, ang in (clue.get("角度分工") or {}).items():
+            print(f"    {who}：{ang}")
     print("\n下一步：照骨架补台词 → 写 config/剧集/%s.yaml → episode_builder.py" % args.topic)
 
 
