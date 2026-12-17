@@ -9,7 +9,9 @@
 
 ```
 输入题目（比如"红楼梦"）
-  → Step 1: 写一个集配置（config/剧集/红楼梦.yaml）
+  → Step 1: 抽镜头骨架：python3 pipeline/choreo_picker.py --topic 红楼梦
+             （机位池/运镜池/节奏池/角色动作池按权重抽；单人特写 95%；邻座必抽反应动作）
+             照骨架写集配置（config/剧集/红楼梦.yaml）：补台词、展开动作描述
   → Step 1.5: python3 pipeline/episode_builder.py --topic 红楼梦
              → 剧本 + 台词本 + 3个任务清单 + 分镜头脚本 + 28个prompt/文本
                （每镜：首帧/尾帧 + 视频提示词 + 台词文本）

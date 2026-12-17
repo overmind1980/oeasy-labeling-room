@@ -90,9 +90,17 @@
 镜头:
   默认座位: 左中
   默认体型: medium
-  动作: [hold-scroll, unfurl-scroll, calm, tilt-head, page-point]
-  特效: [scroll-unfurl, paper-rustle]
+  动作: [hold-scroll, unfurl-scroll, calm, tilt-head, page-point,
+        nod-slow, hug-scroll, squint, finger-point-line, sigh-shoulder]
+  特效: [scroll-unfurl, paper-rustle, blue-quote-ribbon, starlight-dust, page-flip-glow]
   可用表情: [happy, neutral, angry, surprised, sad]
+  # 邻座反应池：挂在画面边缘时的态度动作
+  邻座反应:
+    - "抱着卷轴安静地听，微微侧头，指尖点在卷轴边缘，偶尔轻轻点头"
+    - "眉头轻皱，把卷轴抱得更紧，往后缩了一点，明显不认同"
+    - "眼睛弯起来，嘴角微微上扬，把卷轴展开一小截，像想起了书里那段"
+    - "安静地转了下头，视线落在地上，像在回去翻原文"
+    - "轻轻叹了口气，肩膀垮下来一点，抱着卷轴摇了摇头"
 
 # ------------------------------------------------------------
 # 第四层：性格标签 — 剧本生成时用来制造冲突/配合

@@ -31,6 +31,7 @@
 # ============================================================
 
 import argparse
+import random
 import sys
 from pathlib import Path
 
@@ -43,7 +44,7 @@ EPISODES_DIR = ROOT / "config" / "剧集"
 ENGINE_CFG = ROOT / "config" / "引擎.yaml"
 
 sys.path.insert(0, str(ROOT))
-from pipeline.roles import subtitle_style, support_color, voice_cfg  # noqa: E402
+from pipeline.roles import load_roles, subtitle_style, support_color, voice_cfg  # noqa: E402
 
 
 def load_cfg() -> dict:
@@ -336,13 +337,40 @@ def resolve_hook(cfg: dict, shot: dict, shot_size: str) -> dict:
     }
 
 
-def neighbor_clause(cfg: dict, seat: dict, shot_size: str, hook: dict) -> str:
+def neighbor_reactions(cfg: dict, char_ids: list, shot: dict) -> str:
+    """
+    邻座反应：画面边缘的邻座不能像静止道具，要从各自的「邻座反应」池里
+    抽一条带态度的动作（用 镜头号+角色 做种子，同一镜头首尾帧一致，
+    不同镜头换一条）。
+    """
+    if not char_ids:
+        return ""
+    roles = load_roles()
+    seq = shot.get("序号", 0)
+    out = []
+    for cid in char_ids:
+        pool = ((roles.get(cid) or {}).get("镜头") or {}).get("邻座反应") or []
+        if pool:
+            rng = random.Random(f"{seq}-{cid}")
+            out.append(f"{cid}：{rng.choice(pool)}")
+        else:
+            out.append(f"{cid}：微微侧头看向说话人，表情跟着变化，不要像静止的摆设")
+    return "；".join(out) + "。"
+
+
+def neighbor_clause(cfg: dict, seat: dict, shot_size: str, hook: dict,
+                    shot: dict | None = None) -> str:
     """
     生成邻座挂接描述。
     画面左邻 = 正面镜头里出现在画面左边缘的角色。
     """
     if shot_size == "大全景":
-        return ""
+        # 五人全景也要有反应：背影也能看出谁在点头、谁在晃肩
+        # （没人说话的铺陈镜头不动，保持"五个角色一动不动坐着"）
+        if shot is None or not shot.get("说话人"):
+            return ""
+        return ("全员反应：画面里的每个角色都要有轻微的身体动作"
+                "（点头、歪头、晃肩、抬手），不能像静止的人偶。")
 
     short = cfg["角色简写"]
     size = build_shot_size(cfg, shot_size)
@@ -357,7 +385,7 @@ def neighbor_clause(cfg: dict, seat: dict, shot_size: str, hook: dict) -> str:
     elif shot_size == "中景":
         mode = "露出半边身子（从画面边缘切入，只看到一半，坐在自己的小圆凳上）"
     else:  # 特写
-        mode = "只在画面边缘露出一点肩膀或手臂（虚化，能看出是坐在小圆凳上的邻座）"
+        mode = "只在画面边缘露出半个身子和一部分脸（轻微虚化，能看出表情和坐在小圆凳上）"
 
     if left:
         names = "、".join(short[c] for c in left)
@@ -372,6 +400,11 @@ def neighbor_clause(cfg: dict, seat: dict, shot_size: str, hook: dict) -> str:
     out = "邻座挂接：" + "；".join(parts) + f"。（景别规则：{size['邻座处理']}）"
     if hook.get("挂接说明"):
         out += f"（{hook['挂接说明']}）"
+    if shot is not None and shot.get("说话人"):
+        react = neighbor_reactions(cfg, left + right, shot)
+        if react:
+            out += ("\n邻座反应（边缘的邻座必须跟着说话内容做态度动作，"
+                    "不能像静止的道具）：" + react)
     return out
 
 
@@ -562,7 +595,7 @@ def common_block(cfg: dict, shot: dict, topic: str, cam: dict = None) -> str:
         ]
         if stool_detail:
             out.append(f"凳子细节：{stool_detail}。")
-        out += [neighbor_clause(cfg, seat, shot_size, hook), ""]
+        out += [neighbor_clause(cfg, seat, shot_size, hook, shot), ""]
 
     # ---- 空间规则（座位数量/朝向/禁止面对面）----
     if shot.get("拍摄方向", "正面") != "背镜头":

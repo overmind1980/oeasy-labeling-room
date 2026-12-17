@@ -159,12 +159,22 @@
   默认座位: 最左
   # 默认体型：tiny / small / medium / large / huge
   默认体型: medium
-  # 会用的肢体动作
-  动作: [hold-book, point-forward, fins-as-hands, frown, calm]
-  # 专属视觉特效
-  特效: [book-open-focus, magnifying-glass-glow]
+  # 会用的肢体动作（抽签池：写新一集时从中抽 2 个做首帧/尾帧动作）
+  动作: [hold-book, point-forward, fins-as-hands, frown, calm,
+        rest-chin, shake-head, fold-arms, tap-book, squint]
+  # 专属视觉特效（抽签池）
+  特效: [book-open-focus, magnifying-glass-glow, question-mark-float,
+        ink-note-swirl, amber-grid-glow]
   # base.png 里的 4 种表情：happy(大笑) / angry(严肃) / surprised(惊讶) / disgusted(嫌弃)
   可用表情: [happy, angry, surprised, neutral, disgusted]
+  # 邻座反应池：他不是说话人、只挂在画面边缘时抽一条——
+  # 必须有态度和动作，不能像静止道具
+  邻座反应:
+    - "抱着书靠在凳背上，眯起眼睛打量说话人，小鳍在书页边轻轻敲三下，一脸核对逻辑的表情"
+    - "眉头一皱，往前探出身，一只小鳍抬起来想打断又忍住，嘴角往下撇"
+    - "嘴角一撇，往后一仰，把书合在腿上，摇了摇头，明显不服"
+    - "眼睛一亮，慢慢点头，把书翻到新的一页，像是认下了这一句"
+    - "摸着下巴歪头思考，大尾巴在凳沿上轻轻甩了两下"
 
 # ------------------------------------------------------------
 # 第四层：性格标签 — 剧本生成时用来制造冲突/配合

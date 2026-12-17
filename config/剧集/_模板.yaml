@@ -5,8 +5,8 @@
 #    台词、镜头顺序、每个镜头的动作/挂接/景别，全写在这里。
 #
 # 用法：
-#   cp config/剧集/_模板.yaml config/剧集/西游记.yaml
-#   # 改题目、改台词、改挂接
+#   python3 pipeline/choreo_picker.py --topic 西游记   # 1) 先抽镜头骨架（机位/运镜/动作/邻座反应）
+#   cp config/剧集/_模板.yaml config/剧集/西游记.yaml   # 2) 照骨架写台词与动作
 #   python3 pipeline/episode_builder.py --topic 西游记
 #
 # ── 什么不在这里 ──

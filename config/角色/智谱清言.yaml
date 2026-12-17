@@ -90,9 +90,17 @@
 镜头:
   默认座位: 右中
   默认体型: medium
-  动作: [balance-sway, fist-raise, calm, point-both-sides, books-float]
-  特效: [balance-sway-slow, open-books-around]
+  动作: [balance-sway, fist-raise, calm, point-both-sides, books-float,
+        push-glasses, tilt-balance, palm-up, hand-wave-no, lean-back]
+  特效: [balance-sway-slow, open-books-around, gold-scale-glow, dual-pan-light, floating-scales]
   可用表情: [happy, serious, surprised, calm]
+  # 邻座反应池：挂在画面边缘时的态度动作
+  邻座反应:
+    - "肩膀上的天平轻轻一晃，抬手点了点圆框眼镜，缓缓点头"
+    - "一只手抬起来向下摆了摆，天平偏向一边，露出若有所思的表情"
+    - "推了推眼镜，微微皱眉，两边托盘保持水平，像在心里权衡"
+    - "眼神一亮，两侧托盘同时一沉，仿佛突然想到了另一面"
+    - "身体微微后仰，两只小手握住天平链子，把天平端得笔直，神情严肃"
 
 # ------------------------------------------------------------
 # 第四层：性格标签 — 剧本生成时用来制造冲突/配合

@@ -129,9 +129,17 @@
 镜头:
   默认座位: 最右
   默认体型: medium
-  动作: [tentacle-wave, pencil-draw-in-air, jump-up, spread-tentacles, point-all-directions]
-  特效: [color-sparks, film-strip-float, music-note-glow]
+  动作: [tentacle-wave, pencil-draw-in-air, jump-up, spread-tentacles, point-all-directions,
+        tentacle-wiggle, twirl-pencil, lean-back-joy, drum-tentacles, blink-eye]
+  特效: [color-sparks, film-strip-float, music-note-glow, bubble-burst, neon-swirl]
   可用表情: [happy, excited, surprised, sad]
+  # 邻座反应池：挂在画面边缘时的态度动作
+  邻座反应:
+    - "触手在凳边轻轻晃着，独眼睁得圆圆的，身体跟着说话节奏一前一后地晃"
+    - "一条触手卷着铅笔在空中画了个圈，眼睛弯成月牙，一脸想补点子的样子"
+    - "触手尖儿互相碰了碰，歪着头露出恍然大悟的神情，随即兴奋地抖了抖"
+    - "触手慢慢缩起来，独眼眨了眨，撇着嘴，明显觉得这个说法不够好玩"
+    - "整个身体往前一探，几只触手撑在凳面上，独眼瞪大，像听见了炸裂的点子"
 
 # ------------------------------------------------------------
 # 第四层：性格标签 — 剧本生成时用来制造冲突/配合

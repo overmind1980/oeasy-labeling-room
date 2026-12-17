@@ -90,9 +90,17 @@
 镜头:
   默认座位: 正中
   默认体型: medium
-  动作: [wave-hands, tilt-head, virtual-hug, smile-big, hand-raise]
-  特效: [scarf-float, sparkles-around]
+  动作: [wave-hands, tilt-head, virtual-hug, smile-big, hand-raise,
+        clap-hands, cover-mouth, nod-fast, lean-forward, blink-twice]
+  特效: [scarf-float, sparkles-around, warm-heart-bubble, petal-float, orange-bokeh]
   可用表情: [happy, serious, surprised, thinking-with-glasses]
+  # 邻座反应池：挂在画面边缘时的态度动作
+  邻座反应:
+    - "眨眨眼睛，双手捧在胸前，身体微微往前倾，认真又心疼地点头"
+    - "歪着脑袋，红围巾轻轻晃动，嘴角鼓起来，一脸替人难过的样子"
+    - "眼睛一亮，举起一只手想插话，又赶紧捂住嘴，笑得眼睛弯弯"
+    - "跟着点头点得很快，红围巾一晃一晃，最后忍不住轻轻拍了两下手"
+    - "眉头拧起来，双手叉在腰上，鼓着腮帮子，像在替谁说公道话"
 
 # ------------------------------------------------------------
 # 第四层：性格标签 — 剧本生成时用来制造冲突/配合
