@@ -17,6 +17,8 @@ api_keys.yaml
 api_keys.yml
 api_keys.*.yaml
 api_keys.*.yml
+voice_keys.local.yaml
+voice_keys.*.local.yaml
 *.secret
 *.secrets
 *.key

@@ -50,6 +50,7 @@
     版本要求: "7.4+（旧版握手协议失效会 403）"
     音色数: "中文 14 个（含东北话、陕西话、粤语、台湾国语）"
     说明: "每个角色的音色/语速/音调在 config/角色/*.yaml 的「配音」段硬约束绑定"
+    可选增强: "火山引擎豆包语音（官方本尊音色，需 API Key）——见下方「可选增强_豆包官方语音」"
 
   最终合成:
     名称: 剪映专业版（主）+ ffmpeg（兜底）
@@ -111,17 +112,47 @@
   # 音色/语速/音调写在 config/角色/*.yaml 的「配音」段
   采样率: 24000
   输出格式: wav
-  # ⭐ 音色设计原则（详细说明见 harness/VOICE_SETUP.md）
-  #   1. 方言只给一个，且给「情绪角色」——豆包用东北话
-  #   2. 不用粤语（跟普通话差太远，而这些台词是要传递信息的）
+  # ⭐ 音色设计原则（详细说明见 harness/README_VOICE.md）
+  #   1. 方言味点到为止：不用粤语（跟普通话差太远，而这些台词是要传递信息的）
+  #   2. MiniMax 的川渝味靠「用词」不靠「换音色」——换音色会把少年男声变成女声
   #   3. 区分度靠语速+音调，不靠口音
-  #   → 豆包是全场唯一真方言，其余四个标准普通话/台湾国语
   音色设计:
-    原则: "方言只给一个（豆包=东北话），其余标准音；区分度靠语速音调"
-    方言音色: {豆包: zh-CN-liaoning-XiaobeiNeural}
-    标准音色: {深度求索: zh-CN-YunyangNeural, 月之暗面: zh-TW-HsiaoChenNeural, 智谱清言: zh-CN-YunjianNeural, MiniMax: zh-CN-YunxiNeural}
-    硬约束: "edge-tts 的中文真方言只有 2 个且都是女声（东北话/陕西话），男声角色用不了"
-    方言代价: "方言音素饱满，同样台词长约 30%——需靠精简台词+提速对冲"
+    原则: "标准普通话为主，台湾国语给月之暗面；MiniMax 用川渝词汇带 flavor；区分度靠语速音调"
+    音色分配:
+      深度求索: zh-CN-YunyangNeural
+      月之暗面: zh-TW-HsiaoChenNeural
+      豆包: zh-CN-XiaoyiNeural
+      智谱清言: zh-CN-YunjianNeural
+      MiniMax: zh-CN-YunxiNeural
+    硬约束: "edge-tts 的中文真方言只有 2 个且都是女声（东北话/陕西话），男声角色用不了方言"
+    方言味方案: "MiniMax 用川渝词汇（嘛/安逸/得板/啥子…），保留少年音——词能被普通话音正确读出"
+    方言代价: "真方言音素饱满，同样台词长约 30%——需靠精简台词+提速对冲"
+
+  # ============================================================
+  # 可选增强：火山引擎豆包语音（官方本尊音色）
+  #
+  # 默认仍然是 edge-tts（免费免 Key、clone 就能跑）。
+  # 配了凭据就自动升级到豆包官方音色，没配就静默走默认的。
+  #
+  # 开启：export VOLC_TTS_API_KEY=xxx
+  #      export VOLC_TTS_RESOURCE_ID=xxx
+  # 自检：python3 pipeline/voice_volcengine.py --check
+  #
+  # ⚠️ 上次调不通的坑是「控制台开通服务 ≠ API 能调通」，
+  #    详见 harness/README_VOICE.md 的开通自检清单。
+  # ============================================================
+  可选增强_豆包官方语音:
+    提供方: volcengine
+    接口: "https://openspeech.bytedance.com/api/v3/tts/create"
+    凭据来源: "环境变量 VOLC_TTS_API_KEY / VOLC_TTS_RESOURCE_ID，或 config/voice_keys.local.yaml（gitignore）"
+    默认行为: "没配凭据 → 静默走 edge-tts；配了 → 自动升级"
+    失败降级: "调用失败 → 打印警告并回落到 edge-tts，不中断整集"
+    豆包候选音色:
+      - {名称: 甜美桃子, voice_type: zh_female_tianmeitaozi_mars_bigtts}
+      - {名称: 爽快感丝, voice_type: zh_female_shuangkuai_uranus_bigtts}
+      - {名称: 小何, voice_type: zh_female_xiaohe_jupiter_bigtts}
+    自检命令: "python3 pipeline/voice_volcengine.py --check"
+
   # 实测可用中文音色（共 14 个，含方言/粤语/台湾国语）
   可用音色:
     # ---- 普通话（8 个）----

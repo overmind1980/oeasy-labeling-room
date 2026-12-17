@@ -1,7 +1,7 @@
 # HARNESS.md · 《打标室的日常》总纲
 
 > 一句话说清这个 harness 干什么、怎么分层、改哪里影响什么。
-> 逐步操作流程见 [harness/GENERATE.md](harness/GENERATE.md)，配音配置见 [harness/VOICE_SETUP.md](harness/VOICE_SETUP.md)。
+> 逐步操作流程见 [harness/GENERATE.md](harness/GENERATE.md)，配音配置见 [harness/README_VOICE.md](harness/README_VOICE.md)。
 
 ---
 
@@ -37,6 +37,10 @@
 | **语音合成** | edge-tts（微软 Edge 在线 TTS） | 免费 TTS，14 个中文音色 | ❌ 不用 |
 | **最终合成** | 剪映专业版（主）+ ffmpeg（兜底） | 时间线工程 + 一键出片 | ❌ 不用 |
 | **字幕** | 剪映文本轨 | 角色名 + 专属字体 + 应援色 | ❌ 不用 |
+
+> **可选增强**：豆包角色可以用火山引擎的**豆包官方语音**（本尊音色）。
+> 配了 key 就自动升级，没配就静默走 edge-tts——
+> 默认仍然是零密钥。详见 [harness/README_VOICE.md](harness/README_VOICE.md) 第四章。
 
 ### ⭐ 这个项目不需要任何 API Key
 
@@ -163,14 +167,18 @@ python3 pipeline/episode_builder.py --topic 西游记
 │   └── 场景/打标室.yaml               ← 场景设定
 ├── harness/
 │   ├── GENERATE.md                   ← 逐步操作流程
-│   ├── VOICE_SETUP.md                ← 配音配置说明
+│   ├── README_VOICE.md               ← ⭐ 配音配置（音色分配/试听/豆包官方语音/排查）
+│   ├── VOICE_SETUP.md                ← 旧文件，已合并进 README_VOICE.md
 │   └── templates/                    ← 写作参考（引擎不读）
 ├── pipeline/
 │   ├── episode_builder.py            ← ⭐ 一个 YAML → 整集产物
 │   ├── roles.py                      ← 角色索引（标识 → 角色配置）
-│   ├── tts_generator.py              ← 配音（edge-tts，硬约束）
+│   ├── tts_generator.py              ← 配音（多提供方，硬约束）
+│   ├── voice_audition.py             ← 🎧 生成候选音色样音（换音色前先听）
+│   ├── voice_volcengine.py           ← 火山豆包语音（可选增强）+ --check 自检
 │   ├── prompt_engine.py              ← 首尾帧 prompt 引擎
 │   ├── consistency_check.py          ← 首尾帧一致性校验
+│   ├── api_push.py                   ← 网络受限时用 API 推送 GitHub
 │   └── jianying_generator.py         ← 剪映草稿
 ├── Flask/
 │   ├── app.py                        ← 管理后台（根目录版，多集）

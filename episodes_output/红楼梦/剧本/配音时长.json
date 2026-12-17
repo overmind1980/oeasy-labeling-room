@@ -15,6 +15,7 @@
     "音色": "zh-CN-YunyangNeural",
     "语速": "-4%",
     "音调": "-10Hz",
+    "提供方": "edge-tts",
     "file": "002_深度求索_特写/配音.wav",
     "duration": 4.08
   },
@@ -26,6 +27,7 @@
     "音色": "zh-TW-HsiaoChenNeural",
     "语速": "+0%",
     "音调": "-3Hz",
+    "提供方": "edge-tts",
     "file": "003_月之暗面_特写/配音.wav",
     "duration": 4.78
   },
@@ -34,11 +36,12 @@
     "folder": "004_豆包_特写",
     "role": "豆包",
     "text": "林妹妹真好需要有人疼呀～说白了就是寄人篱底的孤独",
-    "音色": "zh-CN-liaoning-XiaobeiNeural",
-    "语速": "+15%",
+    "音色": "zh-CN-XiaoyiNeural",
+    "语速": "+8%",
     "音调": "+5Hz",
+    "提供方": "edge-tts",
     "file": "004_豆包_特写/配音.wav",
-    "duration": 5.88
+    "duration": 4.87
   },
   {
     "shot": "镜头5",
@@ -48,6 +51,7 @@
     "音色": "zh-CN-YunjianNeural",
     "语速": "-2%",
     "音调": "-15Hz",
+    "提供方": "edge-tts",
     "file": "005_智谱清言_特写/配音.wav",
     "duration": 7.03
   },
@@ -55,22 +59,24 @@
     "shot": "镜头6",
     "folder": "006_MiniMax_特写",
     "role": "MiniMax",
-    "text": "想象一下！大观园其实是一个梦境乐园！！！",
+    "text": "想象一下嘛！大观园简直是个梦境乐园，安逸得板！",
     "音色": "zh-CN-YunxiNeural",
     "语速": "+18%",
     "音调": "+12Hz",
+    "提供方": "edge-tts",
     "file": "006_MiniMax_特写/配音.wav",
-    "duration": 4.1
+    "duration": 4.9
   },
   {
     "shot": "镜头7",
     "folder": "007_五人合影_大全景",
     "role": "豆包",
     "text": "好了收工！下一个题目。",
-    "音色": "zh-CN-liaoning-XiaobeiNeural",
-    "语速": "+15%",
+    "音色": "zh-CN-XiaoyiNeural",
+    "语速": "+8%",
     "音调": "+5Hz",
+    "提供方": "edge-tts",
     "file": "007_五人合影_大全景/配音.wav",
-    "duration": 2.93
+    "duration": 3.0
   }
 ]

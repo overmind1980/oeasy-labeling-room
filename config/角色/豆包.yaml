@@ -103,11 +103,28 @@
 # 第五层：配音配置 — edge-tts 免费语音（免 API Key）
 # ============================================================
 配音:
+  # ---- 默认引擎：edge-tts（免费、免 Key、clone 下来就能跑）----
   提供方: edge-tts
-  音色: zh-CN-liaoning-XiaobeiNeural          # 全场唯一真方言。豆包是五个人里最「接地气」的共情型人格，东北话那股热络劲儿最贴人设；方言基于普通话，观众照样听得懂
-  语速: "+15%"
+  音色: zh-CN-XiaoyiNeural          # 活泼甜美的标准女声——豆包的语气本来就靠「说白了就是……呀～」撑，不用方言也立得住
+  语速: "+8%"
   音调: "+5Hz"
-  音色名称: 东北话女声
+  音色名称: 活泼甜美女声
   性别: 女
   年龄段: 青年
   描述: 甜暖活泼、青年女声，自带笑意，适合共情安慰
+
+  # ---- 可选增强：火山引擎豆包语音（官方本尊音色）----
+  #
+  # 没配 key 时静默走上面的 edge-tts，harness 照常跑，零门槛。
+  # 配了 key 就自动升级到豆包官方音色（详见 harness/README_VOICE.md）。
+  #
+  # 开启方式（二选一）：
+  #   export VOLC_TTS_API_KEY=你的key
+  #   export VOLC_TTS_RESOURCE_ID=你的资源ID
+  # 或写 config/voice_keys.local.yaml（已被 .gitignore 覆盖）
+  #
+  # ⚠️ 上次调不通的坑是「控制台开通服务 ≠ API 能调通」，
+  #    三个音色候选都试过，靠 --check 自检确认哪个能通。
+  升级提供方: volcengine
+  升级音色: zh_female_tianmeitaozi_mars_bigtts
+  升级音色名称: 豆包官方·甜美桃子

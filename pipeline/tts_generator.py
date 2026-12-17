@@ -130,6 +130,51 @@ async def synth(text: str, voice: str, rate: str, pitch: str, out_mp3: Path):
     await com.save(str(out_mp3))
 
 
+def synthesize_with_provider(text: str, v: dict, out_wav: Path) -> tuple:
+    """
+    按角色配置选择语音提供方，合成到 wav。
+
+    ============ 三级降级 ============
+    1. 角色配了「升级提供方」且本地有火山凭据 → 用火山豆包语音
+    2. 否则用默认的 edge-tts
+    3. 火山调用失败 → 打印警告，回落 edge-tts（不中断整集）
+
+    返回 (实际用的提供方, 是否走了回落)
+    """
+    import tempfile
+
+    provider = v.get("提供方", "edge-tts")
+    upgrade = v.get("升级提供方")
+
+    # ---- 优先尝试升级提供方 ----
+    if upgrade:
+        try:
+            from pipeline import voice_volcengine as volc
+            if volc.is_available():
+                out_wav = Path(out_wav)
+                out_wav.parent.mkdir(parents=True, exist_ok=True)
+                with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tf:
+                    mp3 = Path(tf.name)
+                try:
+                    volc.synthesize(text, v.get("升级音色") or "", mp3)
+                    to_wav(mp3, out_wav)
+                finally:
+                    mp3.unlink(missing_ok=True)
+                return provider, False
+        except Exception as e:
+            print(f"   ⚠️ 火山语音调用失败（{e}），回落到 edge-tts")
+
+    # ---- 默认 edge-tts ----
+    with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tf:
+        mp3 = Path(tf.name)
+    try:
+        asyncio.run(synth(text, v["音色"], v["语速"], v["音调"], mp3))
+        to_wav(mp3, out_wav)
+    finally:
+        mp3.unlink(missing_ok=True)
+    return provider, False
+
+
 def to_wav(mp3: Path, wav: Path):
     """转成 wav（剪映/ffmpeg 通用），单声道 24kHz"""
     subprocess.run(
@@ -147,9 +192,6 @@ def synthesize_one(text: str, role: str, out_wav: Path) -> float:
     也兼容旧英文代号（DEEPSEEK/KIMI/...）。
     返回真实时长（秒）。
     """
-    import asyncio
-    import tempfile
-
     ident = normalize_role(role)
     if not ident:
         raise SystemExit(f"❌ 角色「{role}」不存在，无法配音")
@@ -158,14 +200,7 @@ def synthesize_one(text: str, role: str, out_wav: Path) -> float:
     out_wav = Path(out_wav)
     out_wav.parent.mkdir(parents=True, exist_ok=True)
 
-    with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tf:
-        mp3 = Path(tf.name)
-
-    try:
-        asyncio.run(synth(text, v["音色"], v["语速"], v["音调"], mp3))
-        to_wav(mp3, out_wav)
-    finally:
-        mp3.unlink(missing_ok=True)
+    synthesize_with_provider(text, v, out_wav)
 
     return probe_duration(out_wav)
 
@@ -199,7 +234,6 @@ def main():
             continue
 
         cfg = load_voice_cfg(role)
-        mp3 = shot_dir / "配音.mp3"
         wav = shot_dir / "配音.wav"
 
         print(f"  🎤 {shot} → {folder}")
@@ -208,14 +242,13 @@ def main():
         print(f"     台词 {text[:28]}{'…' if len(text) > 28 else ''}")
 
         try:
-            asyncio.run(synth(text, cfg["音色"], cfg["语速"], cfg["音调"], mp3))
-            to_wav(mp3, wav)
-            mp3.unlink(missing_ok=True)
+            provider, _ = synthesize_with_provider(text, cfg, wav)
             dur = probe_duration(wav)
-            print(f"     ✅ {wav.name}  {dur}秒\n")
+            print(f"     ✅ {wav.name}  {dur}秒  [{provider}]\n")
             results.append({
                 "shot": shot, "folder": folder, "role": role, "text": text,
                 "音色": cfg["音色"], "语速": cfg["语速"], "音调": cfg["音调"],
+                "提供方": provider,
                 "file": f"{folder}/配音.wav", "duration": dur,
             })
         except Exception as e:

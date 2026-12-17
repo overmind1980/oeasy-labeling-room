@@ -1,0 +1,32 @@
+# ============================================================
+# 火山引擎豆包语音 · 本地凭据模板
+#
+# ⚠️ 这个文件是【模板】，复制成 voice_keys.local.yaml 填自己的 key。
+#    voice_keys.local.yaml 已被 .gitignore 覆盖，永远不会被提交。
+#
+# 用法：
+#   cp config/voice_keys.local.yaml.example config/voice_keys.local.yaml
+#   然后填上自己的 key
+#
+# 或者更推荐用环境变量（不落盘）：
+#   export VOLC_TTS_API_KEY=你的key
+#   export VOLC_TTS_RESOURCE_ID=你的资源ID
+#
+# ===== 怎么申请 =====
+#   1. 火山引擎控制台 → 开通「语音合成」大模型服务
+#      ⚠️ 确认是【大模型音色】，不是【小模型音色】——接口不一样
+#   2. 「API Key 管理」里新建 key
+#      ⚠️ 注意区分【推理 key】和【语音合成 key】，要用后者
+#   3. 资源 ID 选「语音合成」那个，不是「方舟」的
+#   4. 自检：python3 pipeline/voice_volcengine.py --check
+#
+# ===== 上次的坑 =====
+#   2026-12-17 首次尝试报 grant not found，试了 3 个 Token、2 个 App ID、
+#   4 种 Resource-Id 组合全失败。根因是火山这边授权是
+#   「产品 + 资源 + 账号」三层绑定，控制台点开通不等于授权落到你账号上。
+#   所以务必先跑 --check 自检，别直接跑整集。
+# ============================================================
+
+api_key: "在这里填你的火山语音合成 API Key"
+resource_id: "在这里填你的语音合成资源 ID"
+app_id: "1234567890"        # 一般用默认的，按控制台实际值改

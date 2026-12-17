@@ -52,10 +52,15 @@ def role_file(ident: str) -> Path:
 
 def voice_cfg(ident: str) -> dict:
     """
-    从角色 YAML 的「配音」段读 edge-tts 音色配置。
+    从角色 YAML 的「配音」段读语音配置。
 
     ⚠️ 硬约束：音色/语速/音调三项必须写全，缺任何一项直接报错退出，
        不做静默兜底——否则某个角色会悄悄用别人的声音，harness 就失控了。
+
+    ---- 提供方可以有两个 ----
+    · 「提供方」：默认引擎（edge-tts，免 Key）
+    · 「升级提供方」：可选增强（volcengine，需要 API Key）
+      配了 key 就自动升级，没配就静默用默认的。
     """
     path = role_file(ident)
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
@@ -69,12 +74,15 @@ def voice_cfg(ident: str) -> dict:
             f"   可用音色见 harness/VOICE_SETUP.md"
         )
 
-    if v.get("提供方") != "edge-tts":
+    provider = v.get("提供方", "edge-tts")
+    if provider not in ("edge-tts", "volcengine"):
         raise SystemExit(
-            f"❌ 角色 {ident} 的提供方是 {v.get('提供方')!r}，应为 'edge-tts'"
+            f"❌ 角色 {ident} 的提供方是 {provider!r}，"
+            f"应为 'edge-tts' 或 'volcengine'"
         )
 
-    return {
+    cfg = {
+        "提供方": provider,
         "音色": v["音色"],
         "语速": v["语速"],
         "音调": v["音调"],
@@ -82,6 +90,15 @@ def voice_cfg(ident: str) -> dict:
         "性别": v.get("性别", ""),
         "年龄段": v.get("年龄段", ""),
     }
+
+    # ---- 可选增强：火山豆包语音 ----
+    upgrade = v.get("升级提供方")
+    if upgrade:
+        cfg["升级提供方"] = upgrade
+        cfg["升级音色"] = v.get("升级音色", "")
+        cfg["升级音色名称"] = v.get("升级音色名称", "")
+
+    return cfg
 
 
 def display_name(ident: str) -> str:
