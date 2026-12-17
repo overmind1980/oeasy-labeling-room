@@ -330,15 +330,16 @@ def api_pipeline(ep):
         {
             "序号": 7, "图标": "🎞️", "标题": "生成剪映工程",
             "副标题": "jianying_generator.py",
-            "说明": "生成剪映草稿：视频轨 + 音频轨 + 字幕轨 + 转场。\n"
-                    "字幕带「鲸鱼：」「月亮：」这样的角色名前缀，每个角色一套专属字体，"
-                    "颜色取该角色的应援色。\n"
-                    "时长按各镜头真实配音时长的比例分配，保证成片长度 = 目标时长。\n"
-                    "另外附一个 ffmpeg 兜底合成脚本，剪映导不进去也能出片。",
-            "产出": ["剪映草稿/draft_content.json", "剪映草稿/meta_info.json",
-                     "剪映草稿/合成.sh", "剪映草稿/导入说明.md"],
-            "命令": f"python3 pipeline/jianying_generator.py --episode episodes_output/{ep}",
-            "状态": "完成" if has("剪映草稿/draft_content.json") else "待执行",
+            "说明": "生成剪映 12 原生草稿：视频轨 + 音频轨 + 2 条字幕轨（对白 + 片尾卡）。\n"
+                    "字幕带「鲸鱼：」「月亮：」这样的角色名前缀，颜色取该角色的应援色。\n"
+                    "⚠️ 剪映 Mac 没有「导入 JSON」入口：要再跑一次 jianying_install.py，"
+                    "把草稿装进剪映草稿目录并登记 root_meta_info.json（装之前先退出剪映）。\n"
+                    "另外附一个 ffmpeg 兜底合成脚本。",
+            "产出": ["剪映草稿/draft_info.json", "剪映草稿/draft_meta_info.json",
+                     "剪映草稿/draft_cover.jpg", "剪映草稿/合成.sh", "剪映草稿/导入说明.md"],
+            "命令": f"python3 pipeline/jianying_generator.py --episode episodes_output/{ep} && "
+                    f"python3 pipeline/jianying_install.py --episode episodes_output/{ep}",
+            "状态": "完成" if has("剪映草稿/draft_info.json") else "待执行",
         },
         {
             "序号": 8, "图标": "✅", "标题": "成片",

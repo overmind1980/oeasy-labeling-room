@@ -147,7 +147,8 @@
 │   ├── episode_builder.py   ← 一个 YAML → 整集产物
 │   ├── tts_generator.py     ← 配音（edge-tts）
 │   ├── prompt_engine.py     ← 首尾帧 prompt
-│   ├── jianying_generator.py← 剪映草稿
+│   ├── jianying_generator.py← 剪映 12 原生草稿（draft_info.json）
+│   ├── jianying_install.py  ← 装进剪映草稿列表
 │   ├── consistency_check.py ← 首尾帧一致性校验
 │   └── roles.py             ← 角色/应援色/字幕样式的统一索引
 ├── harness/                 ← 操作说明书

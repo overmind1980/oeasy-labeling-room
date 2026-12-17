@@ -16,7 +16,8 @@
   → Step 2: python3 pipeline/tts_generator.py → 6 条配音.wav + 真实时长
   → Step 3: Agent 调 GenerateImage → 每个镜头 首帧.jpg（只生成首帧）
   → Step 4: Agent 调 GenerateVideo → 每个镜头 镜头视频.mp4（首帧 → 视频）
-  → Step 5: python3 pipeline/jianying_generator.py → 剪映草稿 + ffmpeg 兜底
+  → Step 5: python3 pipeline/jianying_generator.py → 剪映 12 原生草稿（draft_info.json）
+            （退出剪映后）python3 pipeline/jianying_install.py → 装进剪映草稿列表
 ```
 
 **耗时**：Step 1.5 ~ 3 秒、Step 2 ~ 40 秒（0 LLM token）；Step 3/4 由 Agent 调工具。
@@ -180,7 +181,8 @@ python3 pipeline/episode_builder.py --topic 西游记
 │   ├── prompt_engine.py              ← 首尾帧 prompt 引擎
 │   ├── consistency_check.py          ← 首尾帧一致性校验
 │   ├── api_push.py                   ← 网络受限时用 API 推送 GitHub
-│   └── jianying_generator.py         ← 剪映草稿
+│   ├── jianying_generator.py         ← 剪映 12 原生草稿（draft_info.json）
+│   └── jianying_install.py           ← 装进剪映草稿列表（改 root_meta_info.json）
 ├── Flask/
 │   ├── app.py                        ← 管理后台（根目录版，多集）
 │   └── templates/admin.html          ← 网页界面（含「固定配置」页）
@@ -199,7 +201,7 @@ python3 pipeline/episode_builder.py --topic 西游记
     │   ├── 首帧.jpg                  ← GenerateImage 产出
     │   ├── 配音.wav                  ← tts_generator 产出
     │   └── 镜头视频.mp4              ← GenerateVideo 产出
-    ├── 剪映草稿/
+    ├── 剪映草稿/                      ← draft_info.json + draft_meta_info.json + 合成.sh
     └── 成片/{题目}-最终成片.mp4
 ```
 
@@ -246,7 +248,7 @@ python3 pipeline/episode_builder.py --topic 西游记
 | 配音 | **edge-tts**（免费免 Key） | 必须 7.4+；音色/语速/音调硬约束，缺一项直接报错 |
 | 图像 | **Trae 内置 GenerateImage** | 纯文生图，不支持参考图 → 角色一致性靠详细外观描述 |
 | 视频 | **Trae 内置 GenerateVideo** | 首帧 → 视频，不做首尾帧插值；`duration` 有序列化 bug 不能传 |
-| 合成 | **剪映草稿 + ffmpeg 兜底** | `draft_content.json` 含视频轨/音频轨/字幕轨/转场 |
+| 合成 | **剪映 12 + ffmpeg 兜底** | `draft_info.json` 含视频轨/音频轨/2 条字幕轨；装进剪映草稿目录靠 `jianying_install.py`（剪映 Mac 不能导入 JSON） |
 
 ⚠️ 完整踩坑记录（火山引擎废弃原因、首尾帧插值为何放弃等）见 `config/引擎.yaml` 末尾。
 

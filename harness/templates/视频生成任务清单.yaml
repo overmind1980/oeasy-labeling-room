@@ -112,7 +112,8 @@ prompt结构:
     - "镜头6/镜头视频.mp4"
     - "镜头7/镜头视频.mp4"
   字幕来源: "剧本/台词本.txt"
-  剪映草稿: "剪映草稿/draft_content.json"
+  剪映草稿: "剪映草稿/draft_info.json"
+  装进剪映: "python3 pipeline/jianying_install.py --episode episodes_output/{题目}（先退出剪映）"
   ffmpeg兜底: "剪映草稿/合成.sh"
   输出路径: "成片/{题目中文名}-最终成片.mp4"
   格式: h264-mp4（QuickTime/微信/iPhone 直接能打开）

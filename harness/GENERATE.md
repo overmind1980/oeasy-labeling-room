@@ -516,15 +516,35 @@ rm -f episodes_output/{题目}/{文件夹}/镜头视频.mp4 episodes_output/{题
 
 ---
 
-## Step 6：生成剪映草稿
+## Step 6：生成剪映草稿 + 装进剪映
 
 ```bash
 python3 pipeline/jianying_generator.py --episode episodes_output/{题目}
 ```
 
-产出 `剪映草稿/draft_content.json`（视频轨 + 音频轨 + 字幕轨 + 转场）和 `合成.sh`（ffmpeg 兜底）。
+产出 `剪映草稿/` 里的 **剪映 12 原生草稿文件**：
+- `draft_info.json`（视频轨 + 2 条字幕轨 + 音频轨，剪映 12 的字段名）
+- `draft_meta_info.json`（草稿元信息）
+- `draft_cover.jpg`（封面 = 镜头 1 首帧）
+- `合成.sh`（ffmpeg 兜底）+ `导入说明.md`
 
-导入方式：剪映 Mac 版 → 文件 → 导入草稿 → 选 `draft_content.json`
+**⚠️ 剪映 Mac 版没有「导入 JSON」这个入口**——所以还要把草稿装进剪映的草稿目录：
+
+```bash
+# 先 Cmd+Q 退出剪映！否则剪映退出时会把 root_meta_info.json 写回旧内容
+python3 pipeline/jianying_install.py --episode episodes_output/{题目}
+```
+
+`jianying_install.py` 做三件事：
+1. 复制 `draft_info.json` / `draft_meta_info.json` / `draft_cover.jpg`
+   到 `~/Movies/JianyingPro/User Data/Projects/com.lveditor.draft/打标室的日常·{题目}/`
+2. 在 `root_meta_info.json` 的 `all_draft_store` 里登记这条草稿
+   （改前自动备份 `root_meta_info.json.bak`；重复安装 = 更新同一条，不会越加越多）
+3. 重新打开剪映，草稿列表里就能看到「打标室的日常·{题目}」
+
+> 缺 `镜头视频.mp4` 的镜头会照常写进时间线（剪映里显示素材缺失），
+> 视频生成完再跑一遍 `jianying_generator.py` + `jianying_install.py` 即可补齐。
+> 每条片段的时长自动收窄到素材真实时长（剪映不收「目标时长 > 源时长」的片段）。
 
 ---
 
@@ -557,7 +577,8 @@ python3 pipeline/jianying_generator.py --episode episodes_output/{题目}
 │   ├── tts_generator.py           ← 配音（edge-tts，硬约束）
 │   ├── prompt_engine.py           ← 首尾帧 prompt 引擎
 │   ├── consistency_check.py       ← 首尾帧一致性校验
-│   └── jianying_generator.py      ← 剪映草稿
+│   ├── jianying_generator.py      ← 剪映 12 原生草稿（draft_info.json）
+│   └── jianying_install.py        ← 装进剪映草稿列表（改 root_meta_info.json）
 ├── Flask/
 │   ├── app.py                     ← 管理后台（根目录版，支持多集）
 │   └── templates/admin.html       ← 网页界面（含「固定配置」页）
@@ -583,8 +604,11 @@ python3 pipeline/jianying_generator.py --episode episodes_output/{题目}
     │       ├── 配音.wav               ← tts_generator 产出
     │       └── 镜头视频.mp4           ← GenerateVideo 产出
     ├── 剪映草稿/
-    │   ├── draft_content.json
-    │   └── 合成.sh
+    │   ├── draft_info.json           ← 剪映 12 原生时间线
+    │   ├── draft_meta_info.json
+    │   ├── draft_cover.jpg
+    │   ├── 合成.sh
+    │   └── 导入说明.md
     └── 成片/{题目}-最终成片.mp4
 ```
 
@@ -597,7 +621,8 @@ python3 pipeline/jianying_generator.py --episode episodes_output/{题目}
 3. 跑 `pipeline/tts_generator.py` → 6 个 `配音.wav` + `配音时长.json`
 4. 对 7 个镜头调 `GenerateImage` → 7 张 `首帧.jpg`（只首帧）
 5. 对 7 个镜头串行调 `GenerateVideo` → 7 个 `镜头视频.mp4`
-6. 跑 `pipeline/jianying_generator.py` → 剪映草稿
+6. 跑 `pipeline/jianying_generator.py` → 剪映草稿；**退出剪映后**跑
+   `pipeline/jianying_install.py` → 草稿进剪映列表
 
 **你不需要说任何额外的话** —— 题目一个词就够了。
 
@@ -660,4 +685,5 @@ config/剧集/红楼梦.yaml   ← 台词、镜头、动作、挂接，全在这
 - [ ] 进 GenerateVideo 的 prompt 里**没有**台词原文（否则会被安全审核拒）
 - [ ] 每个镜头视频的 prompt 前缀/后缀原样保留
 - [ ] 7 个镜头视频全部生成，没有超时缺失
-- [ ] 剪映草稿生成成功，时间线轨道齐全
+- [ ] 剪映草稿生成成功，时间线轨道齐全（`draft_info.json` 是剪映 12 原生格式）
+- [ ] 已退出剪映后跑过 `jianying_install.py`，剪映草稿列表里能看见「打标室的日常·{题目}」
