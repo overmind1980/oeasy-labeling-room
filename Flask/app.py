@@ -292,7 +292,9 @@ def api_pipeline(ep):
             "副标题": "prompt_engine.py · 0 token",
             "说明": "从【空间规则库】+【机位库】+【角色应援色】+【本集配置】四层拼出 prompt。\n"
                     "首帧和尾帧共用一段逐字复用的公共段（凳子数量、朝向、座次、背景切片、"
-                    "构图锚点、机位、运镜、应援色），只允许动作和特效变——这是首尾帧一致性的第一层保证。",
+                    "构图锚点、机位、运镜、应援色），只允许动作和特效变——这是首尾帧一致性的第一层保证。\n"
+                    "每个有台词的镜头还会带 [本镜配音] 段：说话人 + 发声方式 + 台词原文，"
+                    "写清楚是谁在说、说了什么；无台词镜头不输出这段。",
             "产出": [f"{n_shots} 个镜头文件夹里的 首帧.txt / 尾帧.txt"],
             "命令": f"python3 pipeline/prompt_engine.py --episode episodes_output/{ep} --topic {ep}",
             "详情": f"{n_prompt}/{n_shots} 个镜头的 prompt 已生成（episode_builder 会自动调用这一步）",
@@ -315,7 +317,10 @@ def api_pipeline(ep):
             "副标题": "Trae 内置 GenerateVideo",
             "说明": "对每个镜头调 GenerateVideo，串行，一个一个来。\n"
                     "只传首帧，让视频模型从首帧起动；prompt 里带上这一镜的运镜描述。\n"
-                    "⚠️ duration 参数有序列化 bug，传了会报 validation failed，用默认值 5 秒。",
+                    "⚠️ duration 参数有序列化 bug，传了会报 validation failed，用默认值 5 秒。\n"
+                    "⚠️ 不要把 首帧.txt 里的台词原文粘进视频 prompt，会触发内容安全审核"
+                    "（code=2001 video security check failed）——只写「角色说一行中文台词，嘴型对上」，"
+                    "配音由 TTS 单独做。",
             "产出": [f"{n_shots} 个镜头文件夹里的 镜头视频.mp4"],
             "命令": "",
             "详情": f"{n_video}/{n_shots} 个镜头视频已生成",

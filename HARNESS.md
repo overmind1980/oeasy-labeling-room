@@ -12,6 +12,7 @@
   → Step 1: 写一个集配置（config/剧集/红楼梦.yaml）
   → Step 1.5: python3 pipeline/episode_builder.py --topic 红楼梦
              → 剧本 + 台词本 + 3个任务清单 + 分镜头脚本 + 14个首尾帧prompt
+             （每个有台词镜头都带 [本镜配音] 对白标注：谁在说 + 说了什么）
   → Step 2: python3 pipeline/tts_generator.py → 6 条配音.wav + 真实时长
   → Step 3: Agent 调 GenerateImage → 每个镜头 首帧.jpg（只生成首帧）
   → Step 4: Agent 调 GenerateVideo → 每个镜头 镜头视频.mp4（首帧 → 视频）
@@ -220,6 +221,11 @@ python3 pipeline/episode_builder.py --topic 西游记
 
 1. **发言顺序不写死**——谁先谁后由这一集的内容决定，不是固定轮流发言。
 2. **台词要互相有反应**——不是五段独立的自我介绍，要有接话、反问、吐槽。
+3. **每个镜头都要写清对白**——有台词的镜头必须带 `[本镜配音]` 段
+   （说话人 / 发声方式 / 台词原文），四层产物（prompt、剧本、分镜、任务清单）
+   口径一致；无台词的镜头明确标「无」。详见 `harness/GENERATE.md` Step 3。
+4. **台词原文不进视频 prompt**——会被内容安全审核拒（`2001 video security check failed`），
+   视频只写「角色说一行中文台词，嘴型对上」，配音由 TTS 单独做。
 
 每个角色的切入角度（口癖全文见 `config/角色/*.yaml` 的 `说话.口癖`）：
 

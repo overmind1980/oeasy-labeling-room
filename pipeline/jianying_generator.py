@@ -127,11 +127,33 @@ def load_subtitle_spec() -> dict:
     return data.get("字幕规范") or {}
 
 
+def load_endcard_spec() -> dict:
+    """
+    片尾卡字幕规范（config/应援色.yaml 的 片尾字幕规范段）
+
+    「请看下集」这类收尾卡，不是任何角色的台词，
+    所以走节目级统一样式，不跟角色的应援色/字体走。
+    """
+    p = ROOT / "config" / "应援色.yaml"
+    if not p.exists():
+        return {}
+    import yaml
+    data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    return data.get("片尾字幕规范") or {}
+
+
 def build_jianying_draft(episode_dir: str):
     ep = Path(episode_dir)
     draft_dir = ep / "剪映草稿"
     sub_spec = load_subtitle_spec()
     draft_dir.mkdir(parents=True, exist_ok=True)
+
+    # 集配置（片尾字幕等）
+    import yaml
+    ep_cfg_path = ROOT / "config" / "剧集" / f"{ep.name}.yaml"
+    ep_cfg = {}
+    if ep_cfg_path.exists():
+        ep_cfg = yaml.safe_load(ep_cfg_path.read_text(encoding="utf-8")) or {}
 
     # 读台词本（拿字幕内容 + 角色）
     lines_text = (ep / "剧本" / "台词本.txt").read_text(encoding="utf-8")
@@ -155,6 +177,7 @@ def build_jianying_draft(episode_dir: str):
 
     for shot in shots:
         dur_ms = int(shot["duration"] * 1000)
+        shot["start_ms"] = current_ms
 
         # 视频片段（镜头视频.mp4）
         video_segments.append({
@@ -209,6 +232,38 @@ def build_jianying_draft(episode_dir: str):
 
         current_ms += dur_ms
 
+    # ========== 片尾卡字幕（独立轨道，不带角色名前缀）==========
+    # 「请看下集」不是角色的台词，所以：
+    #   · 单独一条 text 轨道，跟对白字幕分开，剪映里能单独调位置/时长
+    #   · 样式走 config/应援色.yaml 的「片尾字幕规范」段
+    endcard_segments = []
+    end_spec = load_endcard_spec()
+    ep_end = ep_cfg.get("片尾字幕") or {}
+    if end_spec.get("启用") and ep_end.get("文字"):
+        target_no = int(ep_end.get("镜头", len(shots)))
+        tgt = next((s for s in shots if s["id"] == f"镜头{target_no}"), None)
+        if tgt:
+            # 从镜头开始 +0.3s 淡入，到镜头结束前 0.3s 淡出
+            start = tgt["start_ms"] + 300
+            dur = max(1000, int(tgt["duration"] * 1000) - 600)
+            endcard_segments.append({
+                "material_id": "text_endcard",
+                "content": ep_end["文字"],
+                "target_timerange": {"start": start, "duration": dur},
+                "style": {
+                    "font_family": end_spec.get("字体", "SourceHanSansCN-Bold"),
+                    "font_size": end_spec.get("字号", 64),
+                    "bold": end_spec.get("粗细") == "bold",
+                    "align": end_spec.get("对齐", "center"),
+                    "vertical_position": "bottom",
+                    "margin_bottom": end_spec.get("距底距离", 220),
+                    "outline_color": end_spec.get("描边颜色", "#2B2B2B"),
+                    "outline_width": end_spec.get("描边宽度", 4),
+                    "color": end_spec.get("颜色", "#FFD84D"),
+                    "background_color": "rgba(0,0,0,0)",
+                }
+            })
+
     total_duration_ms = current_ms
 
     # ========== 组装 draft_content.json ==========
@@ -226,6 +281,8 @@ def build_jianying_draft(episode_dir: str):
             "videos": [{"id": f"video_{s['id']}", "path": f"../{s['folder']}/镜头视频.mp4"} for s in shots],
             "audios": [{"id": f"audio_{s['id']}", "path": f"../{s['folder']}/配音.wav"} for s in shots],
             "texts": [{"id": f"text_{s['id']}", "content": s["text"]} for s in shots if s["text"]]
+            + ([{"id": "text_endcard", "content": (ep_cfg.get("片尾字幕") or {}).get("文字", "")}]
+               if endcard_segments else [])
         },
         # 轨道列表
         "tracks": [
@@ -247,7 +304,16 @@ def build_jianying_draft(episode_dir: str):
                 "attribute": "normal",
                 "segments": text_segments
             }
-        ],
+        ] + ([
+            {
+                # ⭐ 片尾卡字幕单独一条轨道——「请看下集」不是角色台词，
+                #    独立出来才能在剪映里单独调位置、时长、开关
+                "id": "track_endcard",
+                "type": "text",
+                "attribute": "normal",
+                "segments": endcard_segments
+            }
+        ] if endcard_segments else []),
         # 转场（每个镜头之间加淡入淡出）
         "transitions": [
             {
@@ -285,6 +351,61 @@ def build_jianying_draft(episode_dir: str):
     n = len(shots)
     inputs = " \\\n  ".join(f'-i "../{s["folder"]}/镜头视频.mp4"' for s in shots)
     streams = "".join(f"[{i}:v][{i}:a]" for i in range(n))
+
+    # ---- 烧录字幕的 drawtext 滤镜链 ----
+    # 剪映里字幕是独立文本轨；ffmpeg 兜底没有文本轨，只能烧进画面。
+    # 链式结构：concat 出 [cv] → 逐条 drawtext 串起来 → 最终 [vout]
+    # 每条字幕用 enable='between(t,开始,结束)' 控制显示时段。
+    FONT = "/System/Library/Fonts/Hiragino Sans GB.ttc"
+
+    def dt(text, color, size, borderw, bordercolor, margin_bottom, t0, t1, src):
+        return (f"{src}drawtext=fontfile='{FONT}':text='{text}':"
+                f"fontcolor=0x{color}:fontsize={size}:"
+                f"borderw={borderw}:bordercolor=0x{bordercolor}:"
+                f"x=(w-text_w)/2:y=h-{margin_bottom}-text_h:"
+                f"enable='between(t,{t0:.2f},{t1:.2f})'")
+
+    drawtext_parts = []
+    cur = "[cv]"
+    idx = 0
+    for s in text_segments:
+        role = next((sh["role"] for sh in shots if sh["id"] == s["material_id"].replace("text_", "")), "")
+        c = support_color(role) or {}
+        ss = subtitle_style(role) or {}
+        name = ss.get("名字") or role
+        color = (c.get("字幕代码") or "#FFFFFF").lstrip("#")
+        # text_segments 的 content 已经是「名字：原文」，直接用
+        content = s["content"]
+        t0 = s["target_timerange"]["start"] / 1000
+        t1 = (s["target_timerange"]["start"] + s["target_timerange"]["duration"]) / 1000
+        nxt = f"[vt{idx}]"
+        drawtext_parts.append(dt(
+            content, color, ss.get("字号", 40) or 40,
+            ss.get("描边宽度", 2) or 2, "000000",
+            ss.get("距底距离", 80) or 80, t0, t1, cur) + nxt)
+        cur = nxt
+        idx += 1
+
+    # 片尾卡
+    for ec in endcard_segments:
+        ec_style = ec["style"]
+        t0 = ec["target_timerange"]["start"] / 1000
+        t1 = (ec["target_timerange"]["start"] + ec["target_timerange"]["duration"]) / 1000
+        nxt = f"[vt_ec{idx}]"
+        drawtext_parts.append(dt(
+            ec["content"], ec_style["color"].lstrip("#"), ec_style["font_size"],
+            ec_style["outline_width"], ec_style["outline_color"].lstrip("#"),
+            ec_style["margin_bottom"], t0, t1, cur) + nxt)
+        cur = nxt
+        idx += 1
+
+    if drawtext_parts:
+        drawtext_chain = ";\\\n    ".join(drawtext_parts) + ";"
+        final_v = cur
+    else:
+        drawtext_chain = ""
+        final_v = "[cv]"
+
     ffmpeg_script = f'''#!/bin/bash
 # ============================================================
 # 《红楼梦》兜底合成脚本（不依赖剪映，直接 ffmpeg 合成）
@@ -295,13 +416,16 @@ def build_jianying_draft(episode_dir: str):
 cd "$(dirname "$0")"
 OUTPUT="红楼梦-最终成片.mp4"
 
-# 把 {n} 个镜头视频按顺序拼接（每个镜头都有配音轨）
+# 把 {n} 个镜头视频按顺序拼接（每个镜头都有配音轨），
+# 再把字幕和片尾卡烧进画面
 ffmpeg -y \\
   {inputs} \\
   -filter_complex "\\
-    {streams}concat=n={n}:v=1:a=1[v][a]\\
+    {streams}concat=n={n}:v=1:a=1[cv][a];\\
+    {drawtext_chain}\\
+    {final_v}[a]\\
   " \\
-  -map "[v]" -map "[a]" \\
+  -map "{final_v}" -map "[a]" \\
   -c:v libx264 -preset fast -crf 18 \\
   -c:a aac -b:a 192k \\
   -movflags +faststart \\
@@ -332,6 +456,33 @@ fi
         f"{s['style']['font_family']} | {s['style']['color']} | {s['content']} |"
         for s in text_segments
     )
+    # ---- 片尾卡字幕的说明段 ----
+    if endcard_segments:
+        ec = endcard_segments[0]
+        ec_style = ec["style"]
+        endcard_note = (
+            f"- **1 条片尾卡字幕**（{ec['content']}，独立轨道 track_endcard）"
+        )
+        endcard_section = f"""
+## ⭐ 片尾卡字幕「{ec['content']}」
+
+- **在哪个镜头**：{(ep_cfg.get('片尾字幕') or {}).get('镜头', '最后一镜')}
+- **在哪条轨道**：`track_endcard`（独立轨道，不跟角色对白字幕混在一起）
+- **时间**：{(ec['target_timerange']['start']/1000):.2f}s 起，
+  持续 {(ec['target_timerange']['duration']/1000):.2f}s（镜头内淡入 0.3s、淡出 0.3s）
+- **样式**：{ec_style['font_family']} · {ec_style['font_size']}px ·
+  {ec_style['color']} · 描边 {ec_style['outline_width']}px {ec_style['outline_color']}
+
+> 它不是任何角色的台词，所以**不带「角色名：」前缀**，
+> 也不跟角色的应援色走——用的是节目级的统一样式。
+> 样式权威来源：`config/应援色.yaml` 的「片尾字幕规范」段
+> 文字与镜头号来源：`config/剧集/{ep.name}.yaml` 的「片尾字幕」段
+
+"""
+    else:
+        endcard_note = ""
+        endcard_section = ""
+
     readme = f'''# 《红楼梦》剪映草稿 · 导入说明
 
 ## 导入剪映Mac版
@@ -348,6 +499,7 @@ fi
 - **{n_videos} 个音频轨道片段**（各镜头的 配音.wav）
 - **{n_texts} 条字幕**（有台词的镜头，居中底部，带黑描边）
 - **{max(0, n_videos - 1)} 个转场**（镜头之间的淡入淡出）
+{endcard_note}
 
 总时长 **{total_duration_ms / 1000:.2f} 秒**
 （按各镜头真实配音时长的比例分配，保证成片长度 = 目标时长）
@@ -368,7 +520,7 @@ fi
 > 字体/名字权威来源：`config/角色/*.yaml` 的「字幕」段
 > 颜色权威来源：`config/角色/*.yaml` 的「应援色」段
 > 节目级规范（对齐/位置/底色）：`config/应援色.yaml` 的「字幕规范」段
-
+{endcard_section}
 ## 兜底方案（剪映导入失败时）
 
 直接运行 ffmpeg 合成脚本：
