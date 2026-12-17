@@ -502,7 +502,7 @@ def common_block(cfg: dict, shot: dict, topic: str, cam: dict = None) -> str:
         out += [
             "[背景]",
             f"温馨的室内房间，木地板、米色墙壁、木质天花板横梁。"
-            f"远墙正中央挂着大投影幕，上面显示中文标题「{topic}」。"
+            f"远墙正中央挂着大投影幕（幕布上的内容见本镜「当前帧状态」）。"
             f"远墙左侧是米色双人沙发（空着），远墙右侧是石砌壁炉，柴火在燃烧。"
             f"左墙是高高的木质书架，彩色书籍满满当当。"
             f"右墙是木框大窗户，窗外是绿色草地，窗下有木质矮柜。"
@@ -585,7 +585,7 @@ def common_block(cfg: dict, shot: dict, topic: str, cam: dict = None) -> str:
     return "\n".join(out)
 
 
-def diff_block(cfg: dict, shot: dict, frame: str, lines_map: dict) -> str:
+def diff_block(cfg: dict, shot: dict, frame: str, lines_map: dict, topic: str = "") -> str:
     """
     【差异段】——只有这里允许首尾帧不同。
     这是第一层机制里被刻意隔离出来的变量区。
@@ -594,7 +594,8 @@ def diff_block(cfg: dict, shot: dict, frame: str, lines_map: dict) -> str:
     out = []
 
     out.append(f"[当前帧状态 — {frame}]")
-    out.append(shot["动作_首帧"] if is_start else shot["动作_尾帧"])
+    state = shot["动作_首帧"] if is_start else shot["动作_尾帧"]
+    out.append(state.replace("{题目}", topic))
 
     eff_key = "特效_首帧" if is_start else "特效_尾帧"
     eff = shot.get(eff_key)
@@ -621,7 +622,7 @@ def assemble(cfg: dict, shot: dict, frame: str, topic: str, lines_map: dict,
     """
     is_start = frame == "首帧"
     common_text = common_block(cfg, shot, topic, cam)
-    diff_text = diff_block(cfg, shot, frame, lines_map)
+    diff_text = diff_block(cfg, shot, frame, lines_map, topic)
     common_cfg = cfg["通用"]
 
     if is_start:
