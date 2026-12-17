@@ -1,6 +1,9 @@
 # 语音配置说明
 
 > 五个角色怎么分配声音、怎么换、怎么开豆包官方音色。
+>
+> ⚠️ 语音链路与「编排模型」无关：换 DeepSeek / MiniMax 等编排 LLM 只影响写脚本和调工具，
+> TTS 永远只认 `config/角色/*.yaml` 的「配音」段 → `pipeline/tts_generator.py` → edge-tts/其它提供方。
 
 ---
 

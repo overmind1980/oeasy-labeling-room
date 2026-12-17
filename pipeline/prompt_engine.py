@@ -363,6 +363,10 @@ def neighbor_clause(cfg: dict, seat: dict, shot_size: str, hook: dict,
     """
     生成邻座挂接描述。
     画面左邻 = 正面镜头里出现在画面左边缘的角色。
+
+    ⚠️ 邻座不能只用「角色简写」——那会让模型把天平精灵画成灰色人形。
+       这里每个邻座都拼上完整的「角色长相」+「邻座识别要点」，
+       并显式禁止替换成普通人形角色。
     """
     if shot_size == "大全景":
         # 五人全景也要有反应：背影也能看出谁在点头、谁在晃肩
@@ -373,6 +377,8 @@ def neighbor_clause(cfg: dict, seat: dict, shot_size: str, hook: dict,
                 "（点头、歪头、晃肩、抬手），不能像静止的人偶。")
 
     short = cfg["角色简写"]
+    looks = cfg.get("角色长相", {})
+    tips = cfg.get("邻座识别要点", {})
     size = build_shot_size(cfg, shot_size)
     parts = []
 
@@ -387,25 +393,70 @@ def neighbor_clause(cfg: dict, seat: dict, shot_size: str, hook: dict,
     else:  # 特写
         mode = "只在画面边缘露出半个身子和一部分脸（轻微虚化，能看出表情和坐在小圆凳上）"
 
+    seat_idx = build_seat_index(cfg)
+
+    def _neighbor_desc(c: str) -> str:
+        full = looks.get(c, short[c])
+        tip = tips.get(c, "")
+        stool = seat_idx.get(c, {}).get("凳子颜色", "")
+        stool_s = f"，坐在{stool}的独立小圆凳上" if stool else ""
+        return f"{short[c]}——{full}{stool_s}" + (f"（{tip}）" if tip else "")
+
     if left:
-        names = "、".join(short[c] for c in left)
-        parts.append(f"画面左边缘{mode}：{names}")
+        parts.append(f"画面左边缘{mode}：" + "；".join(_neighbor_desc(c) for c in left))
     if right:
-        names = "、".join(short[c] for c in right)
-        parts.append(f"画面右边缘{mode}：{names}")
+        parts.append(f"画面右边缘{mode}：" + "；".join(_neighbor_desc(c) for c in right))
 
     if not parts:
         return "画面里只有主角一个人，没有其他角色入画。"
 
     out = "邻座挂接：" + "；".join(parts) + f"。（景别规则：{size['邻座处理']}）"
+    out += ("\n邻座身份锁定：以上邻座必须是同一批角色本人——按各自的本体造型画，"
+            "只允许被画面边缘裁掉一部分，不允许替换成普通人形角色，也不允许新增或减少角色。")
     if hook.get("挂接说明"):
-        out += f"（{hook['挂接说明']}）"
+        out += f"\n挂接说明：{hook['挂接说明']}。"
     if shot is not None and shot.get("说话人"):
         react = neighbor_reactions(cfg, left + right, shot)
         if react:
             out += ("\n邻座反应（边缘的邻座必须跟着说话内容做态度动作，"
                     "不能像静止的道具）：" + react)
     return out
+
+
+def identity_lock_clause(cfg: dict, shot: dict, shot_size: str, hook: dict) -> str:
+    """
+    [角色锁定] ——把本镜入画的每个角色（主角 + 邻座）的完整外形逐条再锁一遍。
+    治的是「邻座被画成普通灰人」「尾帧换发型/道具消失」这类漂移。
+    """
+    if shot.get("拍摄方向", "正面") == "背镜头":
+        return ""
+    speaker = shot.get("说话人")
+    if not speaker:
+        return ""
+    seat = build_seat_index(cfg)[speaker]
+    looks = cfg.get("角色长相", {})
+    tips = cfg.get("邻座识别要点", {})
+    line = [f"· 主角 {speaker}（画面{seat['正面镜头位置']}）：{looks.get(speaker, '')}"
+            + (f"（{tips[speaker]}）" if tips.get(speaker) else "")]
+    if shot_size != "大全景":
+        left, right = neighbors_in_front_view(
+            cfg, speaker, hook["画面左挂接"], hook["画面右挂接"]
+        )
+        for side, ids in (("画面左边缘", left), ("画面右边缘", right)):
+            for c in ids:
+                cseat = build_seat_index(cfg).get(c, {})
+                stool = cseat.get("凳子颜色", "")
+                stool_s = f"，坐在{stool}的独立小圆凳上" if stool else ""
+                line.append(
+                    f"· 邻座 {c}（{side}，按景别只露出一部分）：{looks.get(c, '')}{stool_s}"
+                    + (f"（{tips[c]}）" if tips.get(c) else "")
+                )
+    out = ["[角色锁定]",
+           "本镜每个入画角色都必须严格按各自本体造型画，位置、服饰、配色、本体结构锁定不变；"
+           "不能被替换成普通人形角色，不能少画不能多画："]
+    out += line
+    out.append("")
+    return "\n".join(out)
 
 
 def background_clause(seat: dict) -> str:
@@ -554,7 +605,9 @@ def common_block(cfg: dict, shot: dict, topic: str, cam: dict = None) -> str:
         ]
     else:
         seat = seat_idx[shot["说话人"]]
-        out += ["[背景]", background_clause(seat), common["背景静止"], ""]
+        out += ["[背景]", background_clause(seat),
+                "（投影幕在相机身后，角色身后只出现上面写的背景；画面里不要画投影幕、白板或屏幕）",
+                common["背景静止"], ""]
 
     # ---- 角色 ----
     if shot.get("拍摄方向", "正面") == "背镜头":
@@ -596,6 +649,9 @@ def common_block(cfg: dict, shot: dict, topic: str, cam: dict = None) -> str:
         if stool_detail:
             out.append(f"凳子细节：{stool_detail}。")
         out += [neighbor_clause(cfg, seat, shot_size, hook, shot), ""]
+        lock = identity_lock_clause(cfg, shot, shot_size, hook)
+        if lock:
+            out += [lock]
 
     # ---- 空间规则（座位数量/朝向/禁止面对面）----
     if shot.get("拍摄方向", "正面") != "背镜头":
@@ -705,6 +761,12 @@ def assemble(cfg: dict, shot: dict, frame: str, topic: str, lines_map: dict,
         "1. 嘴部开合状态（首帧闭合 → 尾帧微张）",
         "2. 道具状态（书/卷轴/天平等的展开程度、手臂动作进度）",
         "3. 特效强度（首帧无特效 → 尾帧出现指定特效）",
+        "",
+        "[角色本人不变 — 逐项复现首帧]",
+        "主角和每个邻座都还是同一批角色：相同的脸型、相同的发型发色、相同的服装配饰、"
+        "相同的本体造型与道具（例如天平精灵必须是天平底座 + 两个托盘 + 翻开的蓝书，"
+        "月球精灵必须是带陨石坑的银白圆球，鲸鱼/章鱼保持动物本体，不能变成人形角色）。"
+        "邻座仍留在首帧的同一侧、露出同样的部分（不能换边、不能消失、不能换成别的角色）。",
         "",
         "[重要约束]",
         "背景、机位、角色位置、角色造型、邻座挂接、画风、光线必须与首帧完全一致。"
