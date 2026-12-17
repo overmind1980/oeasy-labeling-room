@@ -97,8 +97,8 @@ episodes_output/红楼梦/
 │   ├── 图像生成任务清单.yaml  ← 机器读
 │   └── 视频生成任务清单.yaml  ← 机器读
 ├── 分镜头脚本.md              ← 人读分镜
-├── 001_五人合影_大全景/首帧.txt + 尾帧.txt + 视频提示词.txt
-├── 002_深度求索_特写/首帧.txt + 尾帧.txt + 视频提示词.txt
+├── 001_五人合影_大全景/首帧.txt + 尾帧.txt + 视频提示词.txt + 台词.txt
+├── 002_深度求索_特写/首帧.txt + 尾帧.txt + 视频提示词.txt + 台词.txt
 ├── ...（每个镜头一个文件夹）
 ```
 
@@ -162,7 +162,7 @@ python3 pipeline/prompt_engine.py --episode episodes_output/{题目} --topic {�
 > ⚠️ `episode_builder.py` 已经自动调用这一步，正常流程不用单独跑。
 
 从 `config/镜头规则.yaml`（空间规则库）+ `config/剧集/{题目}.yaml`（本集镜头）自动组装
-21 个 prompt（每镜 3 个：`首帧.txt` + `尾帧.txt` + `视频提示词.txt`）。
+28 个 prompt/文本（每镜 4 个：`首帧.txt` + `尾帧.txt` + `视频提示词.txt` + `台词.txt`）。
 
 ### ⭐ 每个镜头都要写清「谁在说 + 说了什么」（对白标注）
 
@@ -172,6 +172,7 @@ python3 pipeline/prompt_engine.py --episode episodes_output/{题目} --topic {�
 | 产物 | 写在哪 | 长什么样 |
 |---|---|---|
 | 图像 prompt | `镜头N/首帧.txt` `尾帧.txt` 的 `[本镜配音]` 段 | 说话人 / 发声方式 / 台词原文 |
+| **镜头台词文本** | `镜头N/台词.txt` | 说话人 / 字幕显示 / 台词原文 / 发声方式 / 配音音色 |
 | **视频 prompt** | `镜头N/视频提示词.txt` | ⭐ **不含台词**——只有「嘴要不要动」（见下面安全规则） |
 | 人读剧本 | `剧本/{题目}剧本.md` | `**深度求索**：` + 引文 + 字幕显示为 + 配音音色 |
 | 分镜头脚本 | `分镜头脚本.md` 的「对白表」+ 每镜条目 | 说话人 / 字幕显示名 / 音色 / 发声方式 / 原文 |
@@ -640,6 +641,7 @@ python3 pipeline/jianying_install.py --episode episodes_output/{题目}
     │   └── 每个文件夹里：
     │       ├── 首帧.txt / 尾帧.txt   ← 图像 prompt（prompt_engine 产出）
     │       ├── 视频提示词.txt         ← 视频 prompt（安全版：不含台词/方言）
+    │       ├── 台词.txt               ← 本镜台词（说话人/字幕/原文/音色）
     │       ├── 首帧.jpg               ← GenerateImage 产出
     │       ├── 配音.wav               ← tts_generator 产出
     │       └── 镜头视频.mp4           ← GenerateVideo 产出
@@ -657,7 +659,7 @@ python3 pipeline/jianying_install.py --episode episodes_output/{题目}
 ## 下次你说"跑西游记"，我自动做什么
 
 1. 写 `config/剧集/西游记.yaml`（**一集一个文件**，从 `_模板.yaml` 复制改题目和台词）
-2. 跑 `pipeline/episode_builder.py --topic 西游记` → 剧本 + 台词本 + 3个任务清单 + 分镜头脚本 + 21个prompt（每镜 首帧/尾帧/视频提示词）+ 自动安全自检
+2. 跑 `pipeline/episode_builder.py --topic 西游记` → 剧本 + 台词本 + 3个任务清单 + 分镜头脚本 + 28个prompt/文本（每镜 首帧/尾帧/视频提示词/台词）+ 自动安全自检
 3. 跑 `pipeline/tts_generator.py` → 6 个 `配音.wav` + `配音时长.json`
 4. 对 7 个镜头调 `GenerateImage` → 7 张 `首帧.jpg`（只首帧）
 5. 对 7 个镜头串行调 `GenerateVideo` → 7 个 `镜头视频.mp4`

@@ -297,7 +297,7 @@ def api_pipeline(ep):
                     "写清楚是谁在说、说了什么；无台词镜头不输出这段。\n"
                     "另出一份【视频提示词.txt】：不含台词/方言，嘴型只写开口/画外音/闭嘴，"
                     "并自动跑 video_prompt_guard.py 安全自检（防 GenerateVideo 审核拒收）。",
-            "产出": [f"{n_shots} 个镜头文件夹里的 首帧.txt / 尾帧.txt / 视频提示词.txt"],
+            "产出": [f"{n_shots} 个镜头文件夹里的 首帧.txt / 尾帧.txt / 视频提示词.txt / 台词.txt"],
             "命令": f"python3 pipeline/prompt_engine.py --episode episodes_output/{ep} --topic {ep}",
             "详情": f"{n_prompt}/{n_shots} 个镜头的 prompt 已生成（episode_builder 会自动调用这一步）",
             "状态": "完成" if n_prompt == n_shots and n_shots else "待执行",

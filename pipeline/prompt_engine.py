@@ -43,7 +43,7 @@ EPISODES_DIR = ROOT / "config" / "剧集"
 ENGINE_CFG = ROOT / "config" / "引擎.yaml"
 
 sys.path.insert(0, str(ROOT))
-from pipeline.roles import support_color  # noqa: E402
+from pipeline.roles import subtitle_style, support_color, voice_cfg  # noqa: E402
 
 
 def load_cfg() -> dict:
@@ -734,6 +734,41 @@ def video_prompt(cfg: dict, shot: dict, topic: str, cam: dict = None) -> str:
     return text
 
 
+def dialogue_txt(shot: dict, line: str) -> str:
+    """
+    【台词】——每个镜头文件夹里单独一份，人读 + 喂字幕/配音核对用。
+
+    只放台词相关的信息（谁说的、字幕怎么显示、原文、音色），
+    视频 prompt 走的仍是 视频提示词.txt，两者互不干扰。
+    """
+    head = f"【{shot['文件夹']} · 台词】"
+    sp = shot.get("说话人")
+    line = (line or "").strip()
+    if not sp or not line:
+        return "\n".join([head, "", "本镜头无台词。"]) + "\n"
+    sub = subtitle_style(sp) or {}
+    vf = voice_cfg(sp) or {}
+    if shot.get("拍摄方向", "正面") == "背镜头":
+        mode = "画外音（本人不出镜，只闻其声）"
+    elif shot.get("说话人说明"):
+        mode = shot["说话人说明"]
+    else:
+        mode = "角色本人开口说话（嘴巴要动）"
+    name = sub.get("名字") or sp
+    lines = [
+        head,
+        "",
+        f"说话人：{sp}",
+        f"字幕显示：{name}：{line}",
+        f"台词原文：{line}",
+        f"发声方式：{mode}",
+        f"配音音色：{vf.get('音色名称', '')}（{vf.get('音色', '')}，"
+        f"语速 {vf.get('语速', '')}，音调 {vf.get('音调', '')}）",
+        f"配音文件：配音.wav",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 def load_lines(ep: Path) -> dict:
     """从 剧本/台词本.txt 读真实台词，返回 {镜头N: 台词}"""
     import re
@@ -776,7 +811,14 @@ def generate_all(episode_dir: str, topic: str):
         total += len(vp)
         print(f"  ✓ {shot['文件夹']}/视频提示词.txt  ({len(vp)} 字符，不含台词/方言)")
 
-    print(f"\n✅ 完成 {len(shots) * 3} 个 prompt，共 {total} 字符")
+        # 台词文本：每个镜头文件夹单独一份，写清是谁在说 + 说了什么
+        line = lines_map.get(f"镜头{shot['序号']}", "")
+        dx = dialogue_txt(shot, line)
+        (folder / "台词.txt").write_text(dx, encoding="utf-8")
+        total += len(dx)
+        print(f"  ✓ {shot['文件夹']}/台词.txt  ({'有台词' if line else '无台词'})")
+
+    print(f"\n✅ 完成 {len(shots) * 4} 个 prompt/文本，共 {total} 字符")
     print("   LLM token 消耗：≈0（全是模板变量替换）")
 
 

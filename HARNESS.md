@@ -11,8 +11,8 @@
 输入题目（比如"红楼梦"）
   → Step 1: 写一个集配置（config/剧集/红楼梦.yaml）
   → Step 1.5: python3 pipeline/episode_builder.py --topic 红楼梦
-             → 剧本 + 台词本 + 3个任务清单 + 分镜头脚本 + 21个prompt
-               （每镜：首帧/尾帧 + 视频提示词）
+             → 剧本 + 台词本 + 3个任务清单 + 分镜头脚本 + 28个prompt/文本
+               （每镜：首帧/尾帧 + 视频提示词 + 台词文本）
              （有台词镜头带 [本镜配音] 对白标注；视频提示词不含台词，自动安全自检）
   → Step 2: python3 pipeline/tts_generator.py → 6 条配音.wav + 真实时长
   → Step 3: Agent 调 GenerateImage → 每个镜头 首帧.jpg（只生成首帧）
