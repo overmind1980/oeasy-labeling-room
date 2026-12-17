@@ -294,8 +294,10 @@ def api_pipeline(ep):
                     "首帧和尾帧共用一段逐字复用的公共段（凳子数量、朝向、座次、背景切片、"
                     "构图锚点、机位、运镜、应援色），只允许动作和特效变——这是首尾帧一致性的第一层保证。\n"
                     "每个有台词的镜头还会带 [本镜配音] 段：说话人 + 发声方式 + 台词原文，"
-                    "写清楚是谁在说、说了什么；无台词镜头不输出这段。",
-            "产出": [f"{n_shots} 个镜头文件夹里的 首帧.txt / 尾帧.txt"],
+                    "写清楚是谁在说、说了什么；无台词镜头不输出这段。\n"
+                    "另出一份【视频提示词.txt】：不含台词/方言，嘴型只写开口/画外音/闭嘴，"
+                    "并自动跑 video_prompt_guard.py 安全自检（防 GenerateVideo 审核拒收）。",
+            "产出": [f"{n_shots} 个镜头文件夹里的 首帧.txt / 尾帧.txt / 视频提示词.txt"],
             "命令": f"python3 pipeline/prompt_engine.py --episode episodes_output/{ep} --topic {ep}",
             "详情": f"{n_prompt}/{n_shots} 个镜头的 prompt 已生成（episode_builder 会自动调用这一步）",
             "状态": "完成" if n_prompt == n_shots and n_shots else "待执行",
@@ -316,11 +318,11 @@ def api_pipeline(ep):
             "序号": 6, "图标": "🎬", "标题": "生成镜头视频",
             "副标题": "Trae 内置 GenerateVideo",
             "说明": "对每个镜头调 GenerateVideo，串行，一个一个来。\n"
-                    "只传首帧，让视频模型从首帧起动；prompt 里带上这一镜的运镜描述。\n"
+                    "只传首帧，让视频模型从首帧起动；prompt 直接读 视频提示词.txt 全文（已去台词/方言）。\n"
                     "⚠️ duration 参数有序列化 bug，传了会报 validation failed，用默认值 5 秒。\n"
-                    "⚠️ 不要把 首帧.txt 里的台词原文粘进视频 prompt，会触发内容安全审核"
-                    "（code=2001 video security check failed）——只写「角色说一行中文台词，嘴型对上」，"
-                    "配音由 TTS 单独做。",
+                    "⚠️ 不要把 首帧.txt 里的台词原文 / 方言词粘进视频 prompt，会触发内容安全审核"
+                    "（code=2001 video security check failed）——harness 已自动生成安全版 视频提示词.txt，"
+                    "并由 video_prompt_guard.py 自检把关。",
             "产出": [f"{n_shots} 个镜头文件夹里的 镜头视频.mp4"],
             "命令": "",
             "详情": f"{n_video}/{n_shots} 个镜头视频已生成",
@@ -604,20 +606,25 @@ def _gen_video(task_id, ep, shot):
             })
             return
 
-        # 从 config/引擎.yaml 读 prompt 前缀/后缀
-        prompt = ""
-        try:
-            import yaml as _yaml
-            eng = _yaml.safe_load((CONFIG_ROOT / "引擎.yaml").read_text(encoding="utf-8"))
-            ve = eng.get("视频引擎", {})
-            prompt = ve.get("提示词前缀", "") + " " + ve.get("提示词后缀", "")
-        except Exception:
-            prompt = "严格以<图片1>作为画面起始帧，保持场景、房间布局、角色造型、配色、画风完全不变。"
+        # 视频 prompt 只认安全版 视频提示词.txt（不含台词原文/方言）；
+        # 没有这个文件才退回旧的「前缀 + 尾帧动作」拼法。
+        vp = shot_dir / "视频提示词.txt"
+        if vp.exists():
+            prompt = vp.read_text(encoding="utf-8").strip()
+        else:
+            prompt = ""
+            try:
+                import yaml as _yaml
+                eng = _yaml.safe_load((CONFIG_ROOT / "引擎.yaml").read_text(encoding="utf-8"))
+                ve = eng.get("视频引擎", {})
+                prompt = ve.get("提示词前缀", "") + " " + ve.get("提示词后缀", "")
+            except Exception:
+                prompt = "严格以<图片1>作为画面起始帧，保持场景、房间布局、角色造型、配色、画风完全不变。"
 
-        # 动作描述从尾帧 prompt 的差异段里抠
+        # 动作描述从尾帧 prompt 的差异段里抠（只在没有 视频提示词.txt 的旧产物上兜底）
         tail_txt = shot_dir / "尾帧.txt"
         action = ""
-        if tail_txt.exists():
+        if not vp.exists() and tail_txt.exists():
             for line in tail_txt.read_text(encoding="utf-8").splitlines():
                 if line.strip().startswith("嘴巴") or line.strip().startswith("特效"):
                     action = line.strip()

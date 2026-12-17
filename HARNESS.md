@@ -11,8 +11,9 @@
 输入题目（比如"红楼梦"）
   → Step 1: 写一个集配置（config/剧集/红楼梦.yaml）
   → Step 1.5: python3 pipeline/episode_builder.py --topic 红楼梦
-             → 剧本 + 台词本 + 3个任务清单 + 分镜头脚本 + 14个首尾帧prompt
-             （每个有台词镜头都带 [本镜配音] 对白标注：谁在说 + 说了什么）
+             → 剧本 + 台词本 + 3个任务清单 + 分镜头脚本 + 21个prompt
+               （每镜：首帧/尾帧 + 视频提示词）
+             （有台词镜头带 [本镜配音] 对白标注；视频提示词不含台词，自动安全自检）
   → Step 2: python3 pipeline/tts_generator.py → 6 条配音.wav + 真实时长
   → Step 3: Agent 调 GenerateImage → 每个镜头 首帧.jpg（只生成首帧）
   → Step 4: Agent 调 GenerateVideo → 每个镜头 镜头视频.mp4（首帧 → 视频）
@@ -227,7 +228,11 @@ python3 pipeline/episode_builder.py --topic 西游记
    （说话人 / 发声方式 / 台词原文），四层产物（prompt、剧本、分镜、任务清单）
    口径一致；无台词的镜头明确标「无」。详见 `harness/GENERATE.md` Step 3。
 4. **台词原文不进视频 prompt**——会被内容安全审核拒（`2001 video security check failed`），
-   视频只写「角色说一行中文台词，嘴型对上」，配音由 TTS 单独做。
+   配音由 TTS 单独做。harness 已内置三层防护：
+   `prompt_engine` 另出一份不含台词的 `视频提示词.txt`（嘴型只写开口/画外音/闭嘴）
+   → 按 `引擎.yaml` 的禁用词自动清洗 → `episode_builder` 跑完自动调
+   `video_prompt_guard.py` 自检，出现台词/方言直接报错退出。
+   GenerateVideo 只喂 `视频提示词.txt`，不喂 `首帧.txt`。
 
 每个角色的切入角度（口癖全文见 `config/角色/*.yaml` 的 `说话.口癖`）：
 

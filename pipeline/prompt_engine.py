@@ -40,6 +40,7 @@ ROOT = Path(__file__).parent.parent
 SHOTS_CFG = ROOT / "config" / "镜头规则.yaml"
 CAMERA_CFG = ROOT / "config" / "机位.yaml"
 EPISODES_DIR = ROOT / "config" / "剧集"
+ENGINE_CFG = ROOT / "config" / "引擎.yaml"
 
 sys.path.insert(0, str(ROOT))
 from pipeline.roles import support_color  # noqa: E402
@@ -55,6 +56,15 @@ def load_camera() -> dict:
     if not CAMERA_CFG.exists():
         return {}
     return yaml.safe_load(CAMERA_CFG.read_text(encoding="utf-8")) or {}
+
+
+def load_video_banned() -> list:
+    """视频提示词禁用词（config/引擎.yaml 视频引擎.视频提示词.禁用词）"""
+    if not ENGINE_CFG.exists():
+        return []
+    engine = yaml.safe_load(ENGINE_CFG.read_text(encoding="utf-8")) or {}
+    v = (engine.get("视频引擎") or {}).get("视频提示词") or {}
+    return [w for w in (v.get("禁用词") or []) if w]
 
 
 def load_episode(topic: str) -> dict:
@@ -672,6 +682,57 @@ def assemble(cfg: dict, shot: dict, frame: str, topic: str, lines_map: dict,
     return "\n".join(x for x in [head, common_text, diff_text, tail] if x.strip())
 
 
+def video_prompt(cfg: dict, shot: dict, topic: str, cam: dict = None) -> str:
+    """
+    【视频提示词】——唯一允许喂给 GenerateVideo 的 prompt。
+
+    ⚠️ 这里绝对不出现：台词原文、方言/口音描述、[本镜配音] 段、引号对白。
+    原因：GenerateVideo 的内容安全审核会被「具体对白文本 / 方言描述」触发
+    （code=2001 video security check failed）。配音本来就是 tts_generator
+    单独做的（Step 2），视频模型只需要知道「嘴要不要动」。
+    """
+    common_text = common_block(cfg, shot, topic, cam)
+    common_cfg = cfg["通用"]
+    out = [
+        f"【{shot['文件夹']} · 视频提示词】",
+        "",
+        "[参考]",
+        "严格以<图片1>作为画面起始帧。保持场景、房间布局、角色造型、配色、画风、"
+        "机位完全不变。不要切换镜头，不要新增角色，不要改变机位。",
+        "",
+        common_text,
+        "",
+        "[动作]",
+        f"起始：{shot.get('动作_首帧', '').replace('{题目}', topic)}",
+        f"结束：{shot.get('动作_尾帧', '').replace('{题目}', topic)}",
+    ]
+    eff = shot.get("特效_尾帧")
+    if eff and eff != "无":
+        out.append(f"特效：{eff}")
+    out.append("")
+
+    # ---- 嘴型：只说「开合」，绝不带台词原文 / 方言 / 引号对白 ----
+    has_line = bool((shot.get("台词") or "").strip()) and bool(shot.get("说话人"))
+    out.append("[嘴型]")
+    if not has_line:
+        out.append("本镜头无人说话：画面里的角色嘴巴闭合，保持安静。")
+    elif shot.get("拍摄方向", "正面") == "背镜头":
+        out.append("本镜头是画外音：画面里的角色嘴巴闭合、保持安静，不要对口型。")
+    else:
+        out.append("本镜头角色开口说话：嘴巴随说话节奏自然开合，表情和头部有轻微的自然动作。")
+        out.append("画面里不要出现任何文字、字幕、字母、水印。")
+
+    out += ["", "[约束]", common_cfg["禁止"], "背景保持静止不变。无文字水印，无镜头转场。", ""]
+    text = "\n".join(out)
+
+    # ---- 最后一道保险：删掉任何含禁用词的行（比如机位库里「观众注意力应该在台词上」）----
+    banned = load_video_banned()
+    if banned:
+        text = "\n".join(ln for ln in text.splitlines()
+                         if not any(w in ln for w in banned))
+    return text
+
+
 def load_lines(ep: Path) -> dict:
     """从 剧本/台词本.txt 读真实台词，返回 {镜头N: 台词}"""
     import re
@@ -708,7 +769,13 @@ def generate_all(episode_dir: str, topic: str):
             total += len(prompt)
             print(f"  ✓ {shot['文件夹']}/{frame}.txt  ({len(prompt)} 字符)")
 
-    print(f"\n✅ 完成 {len(shots) * 2} 个 prompt，共 {total} 字符")
+        # 视频提示词（安全版）：唯一允许喂给 GenerateVideo 的 prompt
+        vp = video_prompt(cfg, shot, topic, cam)
+        (folder / "视频提示词.txt").write_text(vp, encoding="utf-8")
+        total += len(vp)
+        print(f"  ✓ {shot['文件夹']}/视频提示词.txt  ({len(vp)} 字符，不含台词/方言)")
+
+    print(f"\n✅ 完成 {len(shots) * 3} 个 prompt，共 {total} 字符")
     print("   LLM token 消耗：≈0（全是模板变量替换）")
 
 

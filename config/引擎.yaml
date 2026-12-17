@@ -101,6 +101,23 @@
   #    会触发内容安全审核（code=2001, video security check failed）。
   #    prompt 里只说「角色说一行中文台词，嘴型对上」；配音由 TTS 单独完成（Step 2）。
   台词进视频prompt: "禁止粘原文（触发安全审核）；只保留说话人 + 是否开口"
+  # ⭐ 提前预防（不靠人记，由脚本保证）：
+  #    prompt_engine.py 给每个镜头额外生成一份「视频提示词.txt」——
+  #    这是唯一允许喂给 GenerateVideo 的 prompt：
+  #      · 由模板从同一份镜头配置组装，但「主动剔除」台词原文/方言/口音/角色名
+  #      · 有台词 → 只写「嘴巴随说话节奏自然开合」；背镜头画外音 → 「嘴巴闭合、不对口型」；
+  #        无台词 → 「嘴巴闭合」
+  #    episode_builder 跑完会自动调 video_prompt_guard.py 自检：
+  #      只要视频提示词里出现台词片段 / 方言词 / 引号对白 / [本镜配音] → 直接报错退出
+  视频提示词:
+    文件名: 视频提示词.txt
+    生成方: "pipeline/prompt_engine.py · video_prompt()"
+    生成规则: "有台词只写嘴型开合；背镜头写画外音闭嘴；无台词写闭嘴；绝不含台词/方言"
+    禁用词: [东北话, 东北, 川渝, 四川话, 陕西话, 方言, 口音, 台词, 对白, 引号]
+    禁带内容: [台词原文, 方言词, 引号内的对白, "[本镜配音]"]
+    自检脚本: pipeline/video_prompt_guard.py
+    自检命令: "python3 pipeline/video_prompt_guard.py --episode episodes_output/{题目}"
+    自动自检: true
   分辨率: 720p
   比例: "16:9"
   # ⚠️ duration 参数实测有序列化 bug，传了会报 validation failed

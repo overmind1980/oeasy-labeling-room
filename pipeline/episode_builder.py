@@ -422,35 +422,31 @@ def build_video_tasks(ep: dict) -> str:
     tasks = []
     for shot in ep["镜头"]:
         sp = shot.get("说话人")
+        has_line = bool(sp) and bool((shot.get("台词") or "").strip())
         task = {
             "镜头": shot["序号"],
             "文件夹": shot["文件夹"],
             "机位": shot.get("机位", ""),
             "镜头运动": shot.get("镜头运动", "固定"),
             "输入首帧": f"{shot['文件夹']}/首帧.jpg",
+            "视频prompt": f"{shot['文件夹']}/视频提示词.txt",
             "输出视频": f"{shot['文件夹']}/镜头视频.mp4",
             "分辨率": "720p", "比例": "16:9",
             "时长": "omit-use-default",
+            # 只告诉视频模型「要不要开口」，不给台词原文/方言——
+            # 台词原文会触发 GenerateVideo 内容安全审核（code=2001）
+            "有台词": has_line,
+            "嘴型": ("画外音·不对口型" if has_line and shot.get("拍摄方向", "正面") == "背镜头"
+                     else ("开口说话·嘴巴开合" if has_line else "闭嘴不说话")),
+            "配音文件": f"{shot['文件夹']}/配音.wav" if has_line else "",
         }
-        # 本镜头谁在说话、说了什么——视频模型必须知道嘴型对应哪句配音
-        if sp and (shot.get("台词") or "").strip():
-            vf = voice_cfg(sp)
-            task["说话人"] = sp
-            task["发声方式"] = (
-                "画外音" if shot.get("拍摄方向", "正面") == "背镜头"
-                else (shot.get("说话人说明") or "本人开口")
-            )
-            task["台词原文"] = shot["台词"]
-            task["配音音色"] = f"{vf.get('音色名称', '')}（{vf.get('音色', '')}）"
-        else:
-            task["说话人"] = "无"
-            task["台词原文"] = ""
         tasks.append(task)
     return yaml.safe_dump(
         {"引擎": "trae-builtin/GenerateVideo",
          "模式": "image-to-video-from-start（只传首帧）",
-         "提示": "严格以<图片1>作为画面起始帧，保持场景、房间布局、角色造型、配色、画风完全不变",
-         "运镜说明": "镜头运动写在各镜头 首帧.txt 的 [镜头运动] 段，生成视频时按它描述运动",
+         "视频prompt来源": "每镜的 视频提示词.txt（安全版：不含台词原文/方言/口音，唯一允许喂给 GenerateVideo 的 prompt）",
+         "⚠️禁止": "不要把 首帧.txt 或台词原文、方言词粘进视频 prompt（触发安全审核 code=2001）",
+         "⚠️自查": "python3 pipeline/video_prompt_guard.py --episode episodes_output/{题目}",
          "任务": tasks},
         allow_unicode=True, sort_keys=False
     )
@@ -488,10 +484,20 @@ def build(topic: str):
     for p in written:
         print(f"   · {p.relative_to(ROOT)}")
 
-    # 顺带生成首尾帧 prompt
+    # 顺带生成首尾帧 prompt + 视频提示词
     sys.path.insert(0, str(ROOT))
     from pipeline.prompt_engine import generate_all
     generate_all(str(out_dir), topic)
+
+    # 视频提示词安全自检（防止把台词原文/方言喂进 GenerateVideo）
+    from pipeline.video_prompt_guard import check as video_prompt_guard_check
+    problems = video_prompt_guard_check(str(out_dir), topic)
+    if problems:
+        print("\n❌ 视频提示词安全自检未通过：")
+        for p in problems:
+            print(f"   · {p}")
+        raise SystemExit(1)
+    print("✅ 视频提示词安全自检通过（视频提示词不含台词/方言）")
 
 
 if __name__ == "__main__":

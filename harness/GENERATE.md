@@ -97,8 +97,8 @@ episodes_output/红楼梦/
 │   ├── 图像生成任务清单.yaml  ← 机器读
 │   └── 视频生成任务清单.yaml  ← 机器读
 ├── 分镜头脚本.md              ← 人读分镜
-├── 001_五人合影_大全景/首帧.txt + 尾帧.txt
-├── 002_深度求索_特写/首帧.txt + 尾帧.txt
+├── 001_五人合影_大全景/首帧.txt + 尾帧.txt + 视频提示词.txt
+├── 002_深度求索_特写/首帧.txt + 尾帧.txt + 视频提示词.txt
 ├── ...（每个镜头一个文件夹）
 ```
 
@@ -161,7 +161,8 @@ python3 pipeline/prompt_engine.py --episode episodes_output/{题目} --topic {�
 
 > ⚠️ `episode_builder.py` 已经自动调用这一步，正常流程不用单独跑。
 
-从 `config/镜头规则.yaml`（空间规则库）+ `config/剧集/{题目}.yaml`（本集镜头）自动组装 14 个 prompt。
+从 `config/镜头规则.yaml`（空间规则库）+ `config/剧集/{题目}.yaml`（本集镜头）自动组装
+21 个 prompt（每镜 3 个：`首帧.txt` + `尾帧.txt` + `视频提示词.txt`）。
 
 ### ⭐ 每个镜头都要写清「谁在说 + 说了什么」（对白标注）
 
@@ -170,12 +171,13 @@ python3 pipeline/prompt_engine.py --episode episodes_output/{题目} --topic {�
 
 | 产物 | 写在哪 | 长什么样 |
 |---|---|---|
-| 图像 / 视频 prompt | `镜头N/首帧.txt` `尾帧.txt` 的 `[本镜配音]` 段 | 说话人 / 发声方式 / 台词原文 |
+| 图像 prompt | `镜头N/首帧.txt` `尾帧.txt` 的 `[本镜配音]` 段 | 说话人 / 发声方式 / 台词原文 |
+| **视频 prompt** | `镜头N/视频提示词.txt` | ⭐ **不含台词**——只有「嘴要不要动」（见下面安全规则） |
 | 人读剧本 | `剧本/{题目}剧本.md` | `**深度求索**：` + 引文 + 字幕显示为 + 配音音色 |
 | 分镜头脚本 | `分镜头脚本.md` 的「对白表」+ 每镜条目 | 说话人 / 字幕显示名 / 音色 / 发声方式 / 原文 |
 | 机器读任务清单 | `视频生成任务清单.yaml` `语音生成任务清单.yaml` | 说话人 / 台词原文 / 配音音色 / 发声方式 |
 
-**prompt 里的对白段**（`prompt_engine.py` 自动生成，喂图像 / 视频模型）：
+**prompt 里的对白段**（`prompt_engine.py` 自动生成，只喂图像模型 `GenerateImage`；**视频不走它**）：
 
 ```
 [本镜配音]
@@ -198,6 +200,32 @@ python3 pipeline/prompt_engine.py --episode episodes_output/{题目} --topic {�
 
 > ⚠️ 台词原文必须与 `config/剧集/{题目}.yaml` 里 `台词` 字段**逐字一致**——
 > 剪辑时字幕、配音、嘴型三处对不上会露馅。
+
+### ⭐ 视频 prompt 的安全规则（harness 已内置防护）
+
+`GenerateVideo` 的内容安全审核会被「具体对白文本」「方言/口音描述」触发，
+报 `code=2001 video security check failed`。所以**视频 prompt 里不允许出现台词**——
+这点不靠人记，由 harness 三层兜住：
+
+| 层 | 做什么 |
+|---|---|
+| 自动生成 | `prompt_engine.video_prompt()` 给每个镜头额外产出 `视频提示词.txt`，嘴型只写三选一 |
+| 自动清洗 | 拼完后按 `引擎.yaml → 视频引擎.视频提示词.禁用词` 删掉含禁用词的行（比如机位库里的「台词」） |
+| 自动自检 | `episode_builder.py` 跑完调 `video_prompt_guard.py`：出现台词片段/方言词/对白标注 → **报错退出** |
+
+嘴型三选一（`视频提示词.txt` 的 `[嘴型]` 段）：
+
+| 情况 | 写什么 |
+|---|---|
+| 正面镜头 + 有台词 | 本镜头角色开口说话：嘴巴随说话节奏自然开合… |
+| 背镜头（画外音） | 本镜头是画外音：画面里的角色嘴巴闭合、保持安静，不要对口型 |
+| 无台词镜头 | 本镜头无人说话：画面里的角色嘴巴闭合，保持安静 |
+
+手动复检：
+
+```bash
+python3 pipeline/video_prompt_guard.py --episode episodes_output/{题目}
+```
 
 ### ⭐ 空间铁律（每个正面镜头都会重复声明一遍）
 
@@ -477,7 +505,7 @@ rm -f episodes_output/{题目}/{文件夹}/首帧.jpg episodes_output/{题目}/{
 **Agent 做什么**：对每个镜头调 `GenerateVideo`，**串行，一个一个来**
 
 ```
-prompt = 前缀 + 动作描述 + 后缀
+prompt = 读 {文件夹}/视频提示词.txt 全文，原样传入   ← 唯一来源，不要自己拼、不要用 首帧.txt
 image_paths = [{文件夹}/首帧.jpg]     # 只传首帧
 file_path = episodes_output/{题目}/{文件夹}/镜头视频.mp4
 resolution = 720p
@@ -485,25 +513,22 @@ ratio = "16:9"
 # ⚠️ 不要传 duration（有序列化 bug），用默认值 5 秒
 ```
 
-**prompt 前缀**（必须原样）：
-```
-严格以<图片1>作为画面起始帧，保持场景、房间布局、角色造型、配色、画风完全不变，不要切换镜头，不要新增角色，不要改变机位。固定机位正面特写，画面稳定无抖动。
-```
+**⭐ 视频 prompt 只认 `视频提示词.txt`，不是 `首帧.txt`**
 
-**prompt 后缀**（必须原样）：
-```
-背景保持静止不变。无文字水印，无镜头转场。
-```
+`首帧.txt` 里带着台词原文（给图像模型和人对白用的），直接拿去调视频会被内容安全审核拒。
+`prompt_engine.py` 已经为每个镜头单独产出一份 **`视频提示词.txt`**：同样的场景/角色/动作/运镜，
+但**没有一点台词原文、方言词、对白标注**，嘴型只写「开口 / 画外音 / 闭嘴」三选一。
+规则细节见 Step 3 的「视频 prompt 的安全规则」。
 
 **⚠️ 四个坑**：
 1. `duration` 参数传了会报 validation failed → 不传
 2. 生成可能超时（实测 630 秒）→ 超时后本轮不要再试，告诉用户服务繁忙
 3. 每轮对话有调用限额 → 超时要用户新发消息才能重试
-4. **不要把 `首帧.txt` 里的台词原文粘进视频 prompt**——会触发内容安全审核
+4. **不要把任何台词原文 / 方言词写进视频 prompt**——会触发内容安全审核
    （`code=2001, video security check failed`）。
-   写「角色说一行中文台词，嘴型对上」就行：配音是 TTS 单独做的（Step 2），
-   视频只需要嘴型。对白标注留在 `首帧.txt` / 任务清单里给人和 TTS 看，
-   进 GenerateVideo 的 prompt 只保留「说话人 + 是否开口」。
+   harness 已内置三层防护（自动生成 → 自动清洗 → 自动自检），
+   拿 `视频提示词.txt` 原样喂就行；改过 prompt 的话先跑一遍自检：
+   `python3 pipeline/video_prompt_guard.py --episode episodes_output/{题目}`
 
 **⚠️ 覆盖规则**：视频工具同样**不会覆盖**已存在的 `镜头视频.mp4`，会另存成 `镜头视频_1.mp4`。
 重新生成前先删旧视频：
@@ -575,7 +600,8 @@ python3 pipeline/jianying_install.py --episode episodes_output/{题目}
 │   ├── episode_builder.py         ← ⭐ 一个 YAML → 整集产物（先跑这个）
 │   ├── roles.py                   ← 角色索引（标识 → 角色配置）
 │   ├── tts_generator.py           ← 配音（edge-tts，硬约束）
-│   ├── prompt_engine.py           ← 首尾帧 prompt 引擎
+│   ├── prompt_engine.py           ← 首尾帧 prompt + 视频提示词（安全版）引擎
+│   ├── video_prompt_guard.py      ← 视频提示词安全自检（禁台词/方言）
 │   ├── consistency_check.py       ← 首尾帧一致性校验
 │   ├── jianying_generator.py      ← 剪映 12 原生草稿（draft_info.json）
 │   └── jianying_install.py        ← 装进剪映草稿列表（改 root_meta_info.json）
@@ -599,7 +625,8 @@ python3 pipeline/jianying_install.py --episode episodes_output/{题目}
     ├── 006_MiniMax_特写/
     ├── 007_五人合影_大全景/
     │   └── 每个文件夹里：
-    │       ├── 首帧.txt / 尾帧.txt   ← prompt（prompt_engine 产出）
+    │       ├── 首帧.txt / 尾帧.txt   ← 图像 prompt（prompt_engine 产出）
+    │       ├── 视频提示词.txt         ← 视频 prompt（安全版：不含台词/方言）
     │       ├── 首帧.jpg               ← GenerateImage 产出
     │       ├── 配音.wav               ← tts_generator 产出
     │       └── 镜头视频.mp4           ← GenerateVideo 产出
@@ -617,7 +644,7 @@ python3 pipeline/jianying_install.py --episode episodes_output/{题目}
 ## 下次你说"跑西游记"，我自动做什么
 
 1. 写 `config/剧集/西游记.yaml`（**一集一个文件**，从 `_模板.yaml` 复制改题目和台词）
-2. 跑 `pipeline/episode_builder.py --topic 西游记` → 剧本 + 台词本 + 3个任务清单 + 分镜头脚本 + 14个首尾帧prompt
+2. 跑 `pipeline/episode_builder.py --topic 西游记` → 剧本 + 台词本 + 3个任务清单 + 分镜头脚本 + 21个prompt（每镜 首帧/尾帧/视频提示词）+ 自动安全自检
 3. 跑 `pipeline/tts_generator.py` → 6 个 `配音.wav` + `配音时长.json`
 4. 对 7 个镜头调 `GenerateImage` → 7 张 `首帧.jpg`（只首帧）
 5. 对 7 个镜头串行调 `GenerateVideo` → 7 个 `镜头视频.mp4`
@@ -681,9 +708,10 @@ config/剧集/红楼梦.yaml   ← 台词、镜头、动作、挂接，全在这
 - [ ] **每个有台词镜头的 `首帧.txt` 都有 `[本镜配音]` 段**（说话人 / 发声方式 / 台词原文）
 - [ ] **台词原文与 `config/剧集/{题目}.yaml` 逐字一致**
 - [ ] 背镜头台词标成「画外音」，无台词镜头不出现 `[本镜配音]`
-- [ ] 分镜头脚本有「对白表」，视频任务清单有 `说话人 / 台词原文 / 配音音色`
-- [ ] 进 GenerateVideo 的 prompt 里**没有**台词原文（否则会被安全审核拒）
-- [ ] 每个镜头视频的 prompt 前缀/后缀原样保留
+- [ ] 分镜头脚本有「对白表」；语音任务清单有 说话人 / 台词 / 音色 / 字幕显示名
+- [ ] 视频任务清单只有 `有台词 / 嘴型 / 视频prompt`，**不带台词原文**
+- [ ] 每个镜头都有 `视频提示词.txt`，且 `python3 pipeline/video_prompt_guard.py --episode ...` 通过（无台词/方言）
+- [ ] 进 GenerateVideo 的 prompt 用的是 `视频提示词.txt` 全文（不是 `首帧.txt`，也不自己拼）
 - [ ] 7 个镜头视频全部生成，没有超时缺失
 - [ ] 剪映草稿生成成功，时间线轨道齐全（`draft_info.json` 是剪映 12 原生格式）
 - [ ] 已退出剪映后跑过 `jianying_install.py`，剪映草稿列表里能看见「打标室的日常·{题目}」
