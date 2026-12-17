@@ -28,7 +28,7 @@ import yaml
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
 
-from pipeline.roles import support_color  # noqa: E402
+from pipeline.roles import load_roles, support_color  # noqa: E402
 
 EPISODES_DIR = ROOT / "config" / "剧集"
 OUTPUT_ROOT = ROOT / "episodes_output"
@@ -128,6 +128,45 @@ def hook_desc(cfg: dict, shot: dict) -> str:
     return "；".join(parts)
 
 
+def voice_tag(ident: str) -> str:
+    """
+    说话人的语气标签（口音 + 口癖）。
+
+    读剧本的人（配音演员 / TTS 提示 / Agent）一眼就该知道这话该怎么念：
+    什么口音、拿哪几个口头禅、往哪个方向说。
+    """
+    roles = load_roles()
+    r = roles.get(ident)
+    if not r:
+        return ""
+    sp = r.get("说话") or {}
+    parts = []
+
+    # 口音：角色 YAML 里可能带「东北味」「川渝味」这类方言子段
+    for key in ("东北味", "川渝味", "粤味", "台湾味"):
+        sub = sp.get(key)
+        if not isinstance(sub, dict):
+            continue
+        words = list((sub.get("常用词") or {}).keys())[:5]
+        tag = f"{key.replace('味', '口音')}"
+        if words:
+            tag += f"（{'、'.join(words)}）"
+        parts.append(tag)
+        break
+
+    # 口癖
+    habits = sp.get("口癖") or []
+    if habits:
+        parts.append("口癖：" + "、".join(f"「{h}」" for h in habits[:3]))
+
+    # 音色提示
+    vf = r.get("配音") or {}
+    if vf.get("音色名称"):
+        parts.append(f"音色：{vf['音色名称']}")
+
+    return "　|　".join(parts)
+
+
 def build_script_md(ep: dict, cfg: dict, topic: str) -> str:
     """人读剧本"""
     meta = ep.get("基本信息", {})
@@ -150,6 +189,11 @@ def build_script_md(ep: dict, cfg: dict, topic: str) -> str:
         lines.append(f"- **视角**：{shot.get('视角说明', '')}")
         if shot.get("站姿"):
             lines.append(f"- **站姿**：{shot.get('站姿说明', '站着')}")
+        # 说话人的语气标签（口音/口癖），让人读剧本时就知道这话该怎么念
+        if shot.get("说话人"):
+            tag = voice_tag(shot["说话人"])
+            if tag:
+                lines.append(f"- **语气**：{tag}")
         lines.append("")
         if shot.get("说话人"):
             who = ROLE_CN.get(shot["说话人"], shot["说话人"])

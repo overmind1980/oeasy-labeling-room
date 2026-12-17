@@ -70,12 +70,43 @@ def load_shots(ep: Path, lines_text: str, durations: dict) -> list:
             "role": role,
         })
 
-    # ⚠️ 真实配音时长直接累加会超出目标时长（比如 30.1s vs 目标 26s）。
-    #    按各镜头配音时长的比例分配总时长——既贴合配音节奏，又保证成片长度达标。
+    # ============ 时长分配 ============
+    # ⚠️ 曾经的做法：把所有镜头按比例缩放到目标时长。
+    #    问题——台词镜头的音频是真实长度的，缩放后音频尾巴会被裁掉，
+    #    观众听到的句子是断的。方言（东北话）音素饱满、台词长 30%，这个问题更明显。
+    #
+    # 现在的做法：
+    #   · 有台词的镜头 = 真实配音时长 + 0.1s 收尾留白（音频不被裁）
+    #   · 没台词的镜头（铺陈/空镜）吃掉剩下的时间
+    #   · 如果台词本身已经超过目标时长，按比例压缩并给出警告
     target = float(ep_cfg.get("基本信息", {}).get("目标时长", 26))
-    total = sum(x["duration"] for x in raw) or 1.0
-    for x in raw:
-        x["duration"] = round(x["duration"] / total * target, 2)
+    PAD = 0.1
+
+    spoken = [x for x in raw if x["text"]]
+    silent = [x for x in raw if not x["text"]]
+
+    for x in spoken:
+        x["duration"] = round(x["duration"] + PAD, 2)
+
+    t_spoken = sum(x["duration"] for x in spoken)
+    if t_spoken > target:
+        # 台词本身超了：压缩并警告
+        scale = target / t_spoken
+        for x in spoken:
+            x["duration"] = round(x["duration"] * scale, 2)
+        print(f"⚠️ 台词总长 {t_spoken:.1f}s 超过目标 {target:.0f}s，"
+              f"已按比例压缩到 {target:.0f}s（音频尾部可能被裁）")
+        t_spoken = target
+
+    rest = max(0.0, target - t_spoken)
+    if silent:
+        each = round(rest / len(silent), 2)
+        for x in silent:
+            x["duration"] = max(1.0, each)
+    elif rest > 0:
+        # 全是台词镜头：把余量加给最后一个镜头（留收尾停顿）
+        spoken[-1]["duration"] = round(spoken[-1]["duration"] + rest, 2)
+
     return raw
 
 

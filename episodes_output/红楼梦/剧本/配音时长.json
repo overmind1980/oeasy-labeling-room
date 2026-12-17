@@ -11,61 +11,61 @@
     "shot": "镜头2",
     "folder": "002_深度求索_特写",
     "role": "深度求索",
-    "text": "一、贾史王薛四大家族构成的社交网络——",
-    "音色": "zh-CN-YunyangNeural",
-    "语速": "-4%",
-    "音调": "-10Hz",
+    "text": "等一下儿——一、贾史王薛四大家族，贼复杂！",
+    "音色": "zh-CN-liaoning-XiaobeiNeural",
+    "语速": "+8%",
+    "音调": "-20Hz",
     "提供方": "edge-tts",
     "file": "002_深度求索_特写/配音.wav",
-    "duration": 4.08
+    "duration": 5.09
   },
   {
     "shot": "镜头3",
     "folder": "003_月之暗面_特写",
     "role": "月之暗面",
-    "text": "根据原文第一回，甄士隐与贾雨村互为镜像——",
+    "text": "原文里，甄士隐与贾雨村是镜像关系——",
     "音色": "zh-TW-HsiaoChenNeural",
     "语速": "+0%",
     "音调": "-3Hz",
     "提供方": "edge-tts",
     "file": "003_月之暗面_特写/配音.wav",
-    "duration": 4.78
+    "duration": 4.34
   },
   {
     "shot": "镜头4",
     "folder": "004_豆包_特写",
     "role": "豆包",
-    "text": "林妹妹真好需要有人疼呀～说白了就是寄人篱底的孤独",
+    "text": "林妹妹是寄人篱底的孤独，真需要人疼呀～",
     "音色": "zh-CN-XiaoyiNeural",
     "语速": "+8%",
     "音调": "+5Hz",
     "提供方": "edge-tts",
     "file": "004_豆包_特写/配音.wav",
-    "duration": 4.87
+    "duration": 3.98
   },
   {
     "shot": "镜头5",
     "folder": "005_智谱清言_特写",
     "role": "智谱清言",
-    "text": "从阶级看是制度悲剧，但从人性看是情感悲剧。你怎么看？",
+    "text": "阶级上是制度悲剧，人性上是情感悲剧。怎么说？",
     "音色": "zh-CN-YunjianNeural",
     "语速": "-2%",
     "音调": "-15Hz",
     "提供方": "edge-tts",
     "file": "005_智谱清言_特写/配音.wav",
-    "duration": 7.03
+    "duration": 5.59
   },
   {
     "shot": "镜头6",
     "folder": "006_MiniMax_特写",
     "role": "MiniMax",
-    "text": "想象一下嘛！大观园简直是个梦境乐园，安逸得板！",
+    "text": "想象一下嘛！大观园就是个梦境乐园，安逸得板！",
     "音色": "zh-CN-YunxiNeural",
     "语速": "+18%",
     "音调": "+12Hz",
     "提供方": "edge-tts",
     "file": "006_MiniMax_特写/配音.wav",
-    "duration": 4.9
+    "duration": 4.61
   },
   {
     "shot": "镜头7",
