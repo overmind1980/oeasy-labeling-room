@@ -438,8 +438,16 @@ def identity_lock_clause(cfg: dict, shot: dict, shot_size: str, hook: dict) -> s
     seat = build_seat_index(cfg)[speaker]
     looks = cfg.get("角色长相", {})
     tips = cfg.get("邻座识别要点", {})
+    feats = cfg.get("角色不可变特征", {}) or {}
+
+    def _feat(c: str) -> str:
+        """把该角色的不可变特征写成一段硬约束（颜色必须写死）"""
+        items = feats.get(c) or []
+        return "；必须逐项画成：" + "、".join(items) if items else ""
+
     line = [f"· 主角 {speaker}（画面{seat['正面镜头位置']}）：{looks.get(speaker, '')}"
-            + (f"（{tips[speaker]}）" if tips.get(speaker) else "")]
+            + (f"（{tips[speaker]}）" if tips.get(speaker) else "")
+            + _feat(speaker)]
     if shot_size != "大全景":
         left, right = neighbors_in_front_view(
             cfg, speaker, hook["画面左挂接"], hook["画面右挂接"]
@@ -452,10 +460,13 @@ def identity_lock_clause(cfg: dict, shot: dict, shot_size: str, hook: dict) -> s
                 line.append(
                     f"· 邻座 {c}（{side}，按景别只露出一部分）：{looks.get(c, '')}{stool_s}"
                     + (f"（{tips[c]}）" if tips.get(c) else "")
+                    + _feat(c)
                 )
     out = ["[角色锁定]",
            "本镜每个入画角色都必须严格按各自本体造型画，位置、服饰、配色、本体结构锁定不变；"
-           "不能被替换成普通人形角色，不能少画不能多画："]
+           "不能被替换成普通人形角色，不能少画不能多画。",
+           "⚠️ 下面列出的不可变特征（本体颜色、配件颜色、材质）必须逐项照抄，"
+           "任何一项颜色画错都算画错——尤其别把黑框画成银框、把深蓝画成浅蓝；"]
     out += line
     out.append("")
     return "\n".join(out)
@@ -614,6 +625,8 @@ def common_block(cfg: dict, shot: dict, topic: str, cam: dict = None) -> str:
     # ---- 角色 ----
     if shot.get("拍摄方向", "正面") == "背镜头":
         short = cfg["角色简写"]
+        looks = cfg.get("角色长相", {})
+        feats = cfg.get("角色不可变特征", {}) or {}
         seats = ordered_seats(cfg)
         order = "、".join(short[s["角色"]] for s in seats)
         stool_colors = "、".join(s["凳子颜色"] for s in seats)
@@ -627,6 +640,20 @@ def common_block(cfg: dict, shot: dict, topic: str, cam: dict = None) -> str:
             "五个角色横向排开，占满画面中下部。",
             "",
         ]
+        # 背镜头也锁特征：背影同样要能认出是谁（帽子颜色、卷轴、天平底座…）
+        lock_lines = []
+        for s in seats:
+            c = s["角色"]
+            items = feats.get(c) or []
+            if not items:
+                continue
+            lock_lines.append(f"· {c}：{looks.get(c, '')}；必须逐项画成：" + "、".join(items))
+        if lock_lines:
+            out += [
+                "[角色锁定]",
+                "虽然只拍背影，但每个人的本体配色必须和正脸镜头完全一致，"
+                "不许在这个镜头里换颜色（比如黑框眼镜不能变成银框、深蓝鲸鱼不能变成浅蓝）：",
+            ] + lock_lines + [""]
     else:
         seat = seat_idx[shot["说话人"]]
         standing = bool(shot.get("站姿"))

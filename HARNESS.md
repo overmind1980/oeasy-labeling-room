@@ -99,7 +99,7 @@
 |---|---|---|---|
 | **角色层** | `config/角色/*.yaml` | 长相、口癖、声音、性格、**应援色** | 该角色相关的所有集 |
 | **场景层** | `config/场景/打标室.yaml` | 房间长什么样、有哪些家具 | 用到这个场景的集 |
-| **空间规则层** | `config/镜头规则.yaml` | ⭐ 凳子/朝向/间距、座次、景别、背景切片、角色长相、构图锚点 | **所有集** |
+| **空间规则层** | `config/镜头规则.yaml` | ⭐ 凳子/朝向/间距、座次、景别、背景切片、角色长相、**角色不可变特征**、构图锚点 | **所有集** |
 | **机位层** | `config/机位.yaml` | ⭐ 主体数量/摄影角度/镜头运动/节奏编排/对话感 | **所有集** |
 | **集层** | `config/剧集/{题目}.yaml` | 这一集的题目、台词、镜头、机位、运镜 | 只影响这一集 |
 | **引擎层** | `config/引擎.yaml` | 图像/视频/语音/合成走哪条路 | 全部集的执行方式 |
@@ -179,11 +179,13 @@ python3 pipeline/episode_builder.py --topic 西游记
 ├── pipeline/
 │   ├── episode_builder.py            ← ⭐ 一个 YAML → 整集产物
 │   ├── roles.py                      ← 角色索引（标识 → 角色配置）
-│   ├── tts_generator.py              ← 配音（多提供方，硬约束）
+│   ├── tts_generator.py              ← 配音（多提供方 + 情绪，硬约束）
+│   ├── voice_providers.py            ← ⭐ 配音提供方插件表（edge-tts/minimax/volcengine）
 │   ├── voice_audition.py             ← 🎧 生成候选音色样音（换音色前先听）
 │   ├── voice_volcengine.py           ← 火山豆包语音（可选增强）+ --check 自检
 │   ├── prompt_engine.py              ← 首尾帧 prompt 引擎
 │   ├── consistency_check.py          ← 首尾帧一致性校验
+│   ├── character_lock_guard.py       ← ⭐ 角色跨镜头一致性自检（颜色写死）
 │   ├── api_push.py                   ← 网络受限时用 API 推送 GitHub
 │   ├── jianying_generator.py         ← 剪映 12 原生草稿（draft_info.json）
 │   └── jianying_install.py           ← 装进剪映草稿列表（改 root_meta_info.json）
@@ -247,6 +249,23 @@ python3 pipeline/episode_builder.py --topic 西游记
 | 豆包 | "说白了就是……" | 人情共情——站在角色和普通人的感受一边 | 先说情绪（心疼/委屈/喜欢），再落到大白话结论 | 冷冰冰的分析 |
 | 智谱清言 | "从X角度看……但从Y角度看……你怎么看？" | 辩证权衡——不给单一答案，拆两面互相掂量 | 先承认一位有道理，再翻出另一面，抛一个问题 | 单一绝对结论 |
 | MiniMax | "想象一下！" + "！！！" | 脑洞发散——类比、想象、夸张画面 | 先喊想象一下，把题目改写成画面/假如，抛新点子 | 平铺直叙 |
+
+### 角色外观一致性（跨镜头）
+
+`GenerateImage` 是**纯文生图**——参考图 `assets/images/角色/*/base.png` 不喂进模型，
+所以**角色长得像不像，取决于 prompt 里有没有把颜色写死**。
+
+2026-12-18 实测踩坑：智谱清言的眼镜在 004 画成黑框、005 画成银框（参考图是黑框），
+根因是「角色长相」只写了「圆框眼镜」没写颜色——没写进 prompt 的颜色就是自由的。
+
+现在有三道闸门（详见 [harness/GENERATE.md](harness/GENERATE.md)「角色一致性」小节）：
+
+1. `镜头规则.yaml` 的「角色长相 / 角色简写 / 邻座识别要点」——**颜色必须写死**
+2. `镜头规则.yaml` 的「角色不可变特征」段——每个角色 3~5 条肉眼可辨的验收清单
+3. `pipeline/character_lock_guard.py`——自动核对每个入画角色的特征词都在 prompt 里，缺一条就报错
+
+> 改角色外观时，`角色长相` + `角色不可变特征` + `角色简写`/`邻座识别要点` **三处同步改**，
+> 再跑 `episode_builder.py`，所有镜头 prompt 会按新描述重新生成。
 
 ---
 

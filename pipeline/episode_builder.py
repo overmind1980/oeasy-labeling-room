@@ -538,6 +538,16 @@ def build(topic: str):
         raise SystemExit(1)
     print("✅ 视频提示词安全自检通过（视频提示词不含台词/方言）")
 
+    # 角色一致性自检（每个入画角色的不可变特征必须都在 prompt 里）
+    from pipeline.character_lock_guard import check as char_lock_check
+    lock_problems = char_lock_check(str(out_dir), topic)
+    if lock_problems:
+        print("\n❌ 角色一致性自检未通过：")
+        for p in lock_problems:
+            print(f"   · {p}")
+        raise SystemExit(1)
+    print("✅ 角色一致性自检通过（不可变特征齐全，颜色已写死）")
+
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
