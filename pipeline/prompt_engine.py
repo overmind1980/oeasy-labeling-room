@@ -789,7 +789,7 @@ def background_clause(seat: dict) -> str:
     return f"背景：{seat['背景描述']}。"
 
 
-def ref_correction_clause(cfg: dict) -> str:
+def ref_correction_clause(cfg: dict, shot: dict | None = None) -> str:
     """
     参考图纠偏段——把「参考图里长这样、但配置要求是那样」的地方显式否定掉。
 
@@ -802,15 +802,36 @@ def ref_correction_clause(cfg: dict) -> str:
 
     这些偏差模型不会自己纠正，只能写进 prompt 否定掉。
     维护方式见 config/镜头规则.yaml → 空间铁律.参考图已知偏差。
+
+    ============ 只输出本镜相关的条目 ============
+    条目里的「目标」如果带了角色名（如「智谱清言的脑袋」），
+    而这个角色不在本镜入画名单里 → 这条纠偏跟本镜无关，跳过。
+    否则会出现「002 镜（没有智谱）却在纠正智谱的脑袋」这种噪音。
     """
     dev = (cfg.get("空间铁律") or {}).get("参考图已知偏差") or {}
     items = dev.get("条目") or []
     if not items:
         return ""
+
+    in_frame = set(shot.get("角色") or []) if shot else set()
+    # 已知角色名（从配置的角色长相段拿）
+    known = set(cfg.get("角色长相") or {})
+    picked = []
+    for it in items:
+        target = it.get("目标", "")
+        # 目标里出现的角色名，如果本镜没这个角色 → 跳过
+        mentioned = [c for c in known if c in target]
+        if shot and mentioned and not (set(mentioned) & in_frame):
+            continue
+        picked.append(it)
+
+    if not picked:
+        return ""
+
     out = ["[参考图纠偏]",
            "⚠️ 参考图里有几处和本镜要求不一致，以【下面的文字要求】为准，"
            "不要照抄参考图里的样子："]
-    for it in items:
+    for it in picked:
         out.append(f"· {it.get('目标', '')}："
                    f"参考图里是「{it.get('参考图里是', '')}」，"
                    f"但本镜【必须】画成「{it.get('应该是', '')}」，"
@@ -831,14 +852,9 @@ def space_rules_clause(cfg: dict, shot: dict, seat: dict) -> str:
 
     out = ["[空间规则]", f"座椅：{chair['类型']}。"]
 
-    # 形态禁止：参考图（base.png）里角色坐的是扶手椅，会污染凳子形态
+    # 形态禁止：参考图里角色坐的是扶手椅，会污染凳子形态
     if chair.get("形态禁止"):
         out.append(f"⚠️ {chair['形态禁止']}")
-
-    # 参考图纠偏（base 图与配置冲突的地方，显式否定掉）
-    corr = ref_correction_clause(cfg)
-    if corr:
-        out.append(corr.rstrip())
 
     # 数量约束要跟本镜的实际入画凳子数对上：
     # 全景/大全景 = 屋里一共五把；特写/中景 = 只框住镜头里的那几把。
@@ -1106,10 +1122,6 @@ def common_block(cfg: dict, shot: dict, topic: str, cam: dict = None) -> str:
         # 形态禁止：参考图里角色坐的是扶手椅，会污染凳子形态
         if chair.get("形态禁止"):
             space_out.append(f"⚠️ {chair['形态禁止']}")
-        # 参考图纠偏（base 图与配置冲突的地方，显式否定掉）
-        corr = ref_correction_clause(cfg)
-        if corr:
-            space_out.append(corr.rstrip())
         space_out.append("")
         out += space_out
 
@@ -1117,6 +1129,11 @@ def common_block(cfg: dict, shot: dict, topic: str, cam: dict = None) -> str:
     sc = support_color_clause(shot)
     if sc:
         out += [sc.rstrip(), ""]
+
+    # ---- 参考图纠偏（参考图与配置冲突的地方，显式否定掉）----
+    corr = ref_correction_clause(cfg, shot)
+    if corr:
+        out += [corr.rstrip(), ""]
 
     # ---- 构图锚点（量化坐标）----
     ac = anchor_clause(cfg, shot)
