@@ -32,6 +32,7 @@
 
 import argparse
 import random
+import re
 import sys
 from pathlib import Path
 
@@ -122,6 +123,146 @@ def build_seat_index(cfg: dict) -> dict:
         if c.get("凳子描述"):
             seat["凳子描述"] = c["凳子描述"]
     return idx
+
+
+def stool_clause(cfg: dict, shot: dict, hook: dict, shot_size: str) -> str:
+    """
+    ⭐ 凳子清单段——把本镜每一把凳子的「颜色 + 横向坐标 + 纵深」钉死。
+
+    ============ 为什么需要这一段（2026-12-18 踩坑）============
+
+    003 那集的凳子乱了：
+      · 豆包那把【朱砂红】凳子根本没出现（她被裁在画面边缘，凳子更靠外）
+      · 中间那把空凳（本来是月之暗面的月白原木）渲染成了【橙棕色】
+      · 整体看不出谁坐哪
+
+    根因：之前凳子的信息是【零散】写在各个段落里的——
+    「主角坐在自己的小圆凳上」「邻座 X 坐在朱砂红的独立小圆凳上」——
+    没有一处把「本镜有几把凳子、各是什么颜色、在画面什么位置」列全。
+    模型只能自己发挥。
+
+    现在这里统一列一张清单，带：
+      · 凳子颜色（写死，来自应援色）
+      · 横向坐标（画面宽度的百分之几）—— 解决「位置」
+      · 纵深（远/中/近）—— 解决「谁在前谁在后」
+      · 归属（谁的凳子 / 是不是空的）
+
+    ⚠️ 坐标是这个项目「屋子俯视图」的文字版。
+    GenerateImage 是纯文生图不支持参考图，所以俯视图只能当工程图纸，
+    把它的坐标关系转成百分比写进 prompt。
+    """
+    seat_idx = build_seat_index(cfg)
+    back = shot.get("拍摄方向", "正面") == "背镜头"
+    x_key = "背镜头X" if back else "正面X"
+
+    # 本镜入画的角色
+    in_frame = list(shot.get("角色") or [])
+    if not in_frame:
+        return ""
+
+    speaker = shot.get("说话人")
+    standing = bool(shot.get("站姿"))
+    is_closeup = shot_size in ("特写", "中景")
+
+    # ---------- 位置怎么写 ----------
+    # 全景/大全景：镜头看得见整排凳子 → 用【百分比坐标 + 纵深】钉死
+    # 特写/中景  ：镜头只框住主角和紧邻 → 座位表的绝对 X 会误导模型
+    #              （豆包在全景是 50%，特写里她却被裁在画面左边缘）
+    #              所以改成【画面最左边缘 / 最右边缘 / 主角脚下】这种
+    #              画面里真实存在的位置描述。
+    left_ids, right_ids = [], []
+    if is_closeup and speaker:
+        if not hook:
+            hook = resolve_hook(cfg, shot, shot_size)
+        left_ids, right_ids = neighbors_in_front_view(
+            cfg, speaker, hook.get("画面左挂接", 0), hook.get("画面右挂接", 0)
+        )
+
+    # 站姿主角的空凳：必须落在【构图锚点给的主角 X】正下方，
+    # 否则模型会把空凳随便丢在画面别处（003 实测：空凳跑到 35% 处，
+    # 而主角在 64%，看起来像邻座的凳子）。
+    def _anchor_x(cid):
+        anchors = cfg.get("构图锚点", {})
+        a = anchors.get(cid) or {}
+        pos = a.get("位置", "")
+        m = re.search(r"画面宽度的\s*(\d+)%", pos)
+        return int(m.group(1)) if m else None
+
+    def _pos_text(cid, x, depth):
+        if not is_closeup:
+            return f"——在画面宽度约{x}%处，纵深{depth}层（越远越靠画面上方）"
+        if cid == speaker:
+            if standing:
+                ax = _anchor_x(cid)
+                at = (f"在画面宽度约{ax}%处、地板上、主角【身后偏侧一点】的位置"
+                      if ax is not None else "在主角身后偏侧一点的地板上")
+                return (f"——{at}；主角是【站在地板上】的，"
+                        f"她的双脚踩在地板上、绝对不能踩在凳子上；"
+                        f"这把凳子【完整地出现在画面里】、凳面是空的、"
+                        f"凳子上没有人也没有任何东西，"
+                        f"它和主角是【一站一坐两件独立的东西】，不是她脚下的台座")
+            return ("——在主角【正下方】，被主角的身体挡住大半，"
+                    "只露出凳面边缘的一圈颜色")
+        if cid in left_ids:
+            return ("——在画面【最左边缘】，跟着左边的邻座一起被画面裁掉，"
+                    "只露出【一小角凳面】，绝对不要画出完整的凳子、"
+                    "不要画出凳腿、不要在画面里出现第二把凳子")
+        if cid in right_ids:
+            return ("——在画面【最右边缘】，跟着右边的邻座一起被画面裁掉，"
+                    "只露出【一小角凳面】，绝对不要画出完整的凳子、"
+                    "不要画出凳腿、不要在画面里出现第二把凳子")
+        return "——在画面边缘"
+
+    lines = []
+    wrong_lines = []
+    for cid in in_frame:
+        s = seat_idx.get(cid) or {}
+        color = s.get("凳子颜色", "")
+        x = s.get(x_key, "")
+        depth = s.get("纵深", "")
+        feat = s.get("凳子特征", "")
+        wrong = s.get("凳子错色", "")
+        if not color:
+            continue
+        lines.append(
+            f"· {cid}的{color}小圆凳（{feat}）"
+            f"{_pos_text(cid, x, depth)}"
+        )
+        if wrong:
+            wrong_lines.append(f"  · {cid}的凳子绝对不能是{wrong}")
+
+    # 站姿的主角：她的凳子空着（不重复列，只在原条目上标注）
+    if standing and speaker in seat_idx:
+        s = seat_idx[speaker]
+        for i, ln in enumerate(lines):
+            if ln.startswith(f"· {speaker}的"):
+                lines[i] = ln + ("；⚠️ " + speaker + "现在是【站着】的，"
+                                 "这把凳子【空着无人坐】，"
+                                 "是本镜唯一一把空凳子")
+                break
+
+    if not lines:
+        return ""
+
+    out = ["[凳子清单]", "本镜出现的凳子只有下面这些，每一把的颜色和位置都必须画对："]
+    out += lines
+    out.append(f"· 本镜一共 {len(lines)} 把小圆凳（"
+               f"{'、'.join(f'{c}的{seat_idx.get(c, {}).get('凳子颜色', '')}' for c in in_frame if c in seat_idx)}），"
+               f"全部是「独立的小圆凳（矮木凳，圆凳面，四条短腿）」，"
+               f"彼此分开不连接；不允许出现清单之外的凳子，"
+               f"也不允许把某把凳子画成别的颜色")
+    out.append(f"· 画面里【总共只能有 {len(lines)} 把凳子】，"
+               f"一把都不许多；邻座的凳子被画面边缘裁掉后"
+               f"只允许露出一个小角，不允许再画出第二把同样的凳子")
+    if wrong_lines:
+        out.append("· 每把凳子的【禁止色】（模型最容易画错的就是这几色）：")
+        out += wrong_lines
+    out.append("· 每把凳子的【颜色】和【位置】都以上面清单为准，"
+               "不许挪位置、不许换颜色、不许把两把凳子画到同一个位置")
+    out.append("· 五把凳子的颜色必须两两能分辨，观众一眼能数出这是几把凳子、"
+               "分别是谁的凳子")
+    out.append("")
+    return "\n".join(out)
 
 
 def build_shot_size(cfg: dict, name: str) -> dict:
@@ -440,15 +581,26 @@ def identity_lock_clause(cfg: dict, shot: dict, shot_size: str, hook: dict) -> s
     looks = cfg.get("角色长相", {})
     tips = cfg.get("邻座识别要点", {})
     feats = cfg.get("角色不可变特征", {}) or {}
+    # 角色形象禁区（负向描述）：防「画成别的东西」
+    # 2026-12-18 实测：005 尾帧里智谱的米白圆脸被画成了冰淇淋甜筒。
+    # 正面描述挡不住，必须显式写「不能画成什么」。
+    bans = cfg.get("角色形象禁区", {}) or {}
 
     def _feat(c: str) -> str:
         """把该角色的不可变特征写成一段硬约束（颜色必须写死）"""
         items = feats.get(c) or []
         return "；必须逐项画成：" + "、".join(items) if items else ""
 
+    def _ban(c: str) -> str:
+        """把该角色的负向清单写成硬约束"""
+        items = bans.get(c) or []
+        if not items:
+            return ""
+        return "；⚠️ 形象禁区：" + "；".join(items)
+
     line = [f"· 主角 {speaker}（画面{seat['正面镜头位置']}）：{looks.get(speaker, '')}"
             + (f"（{tips[speaker]}）" if tips.get(speaker) else "")
-            + _feat(speaker)]
+            + _feat(speaker) + _ban(speaker)]
     if shot_size != "大全景":
         left, right = neighbors_in_front_view(
             cfg, speaker, hook["画面左挂接"], hook["画面右挂接"]
@@ -461,13 +613,15 @@ def identity_lock_clause(cfg: dict, shot: dict, shot_size: str, hook: dict) -> s
                 line.append(
                     f"· 邻座 {c}（{side}，按景别只露出一部分）：{looks.get(c, '')}{stool_s}"
                     + (f"（{tips[c]}）" if tips.get(c) else "")
-                    + _feat(c)
+                    + _feat(c) + _ban(c)
                 )
     out = ["[角色锁定]",
            "本镜每个入画角色都必须严格按各自本体造型画，位置、服饰、配色、本体结构锁定不变；"
            "不能被替换成普通人形角色，不能少画不能多画。",
            "⚠️ 下面列出的不可变特征（本体颜色、配件颜色、材质）必须逐项照抄，"
-           "任何一项颜色画错都算画错——尤其别把黑框画成银框、把深蓝画成浅蓝；"]
+           "任何一项颜色画错都算画错——尤其别把黑框画成银框、把深蓝画成浅蓝；",
+           "⚠️ 每条角色后面的【形象禁区】同样必须遵守："
+           "那是模型最容易画错成的东西，画错成禁区里的东西就算画错。"]
     out += line
     out.append("")
     return "\n".join(out)
@@ -487,14 +641,28 @@ def space_rules_clause(cfg: dict, shot: dict, seat: dict) -> str:
     face = rules["朝向"]
     sit = rules["坐站"]
 
-    out = ["[空间规则]", f"座椅：{chair['类型']}。{chair['数量约束']}", f"间距：{chair['间距']}。"]
+    out = ["[空间规则]", f"座椅：{chair['类型']}。"]
+
+    # 数量约束要跟本镜的实际入画凳子数对上：
+    # 全景/大全景 = 屋里一共五把；特写/中景 = 只框住镜头里的那几把。
+    # 写死「只能出现这五把」会和特写的凳子清单打架（003 只画 3 把）。
+    size = shot.get("景别", "特写")
+    if size in ("全景", "大全景"):
+        out.append(f"{chair['数量约束']}")
+    else:
+        out.append(f"本镜只框住本镜角色和他们各自的凳子，"
+                   f"画面外还有别的凳子但【不要】画进来；"
+                   f"画面里出现的凳子数量必须和上面[凳子清单]完全一致，"
+                   f"一把不多一把不少")
+    out.append(f"间距：{chair['间距']}。")
 
     char_id = shot.get("说话人")
     standing = bool(shot.get("站姿"))
     if standing:
         out.append(
             f"坐站：主角这场是【站着】的（{shot.get('站姿说明', '')}），"
-            f"她自己的小圆凳仍然在原位空着。"
+            f"她的双脚踩在地板/地毯上，绝对不能踩在凳面上；"
+            f"她自己的小圆凳立在她身侧的地板上、凳面空着没人坐。"
         )
     else:
         out.append("坐站：主角坐在自己的小圆凳上，身体朝向投影幕方向。")
@@ -522,7 +690,9 @@ def anchor_clause(cfg: dict, shot: dict) -> str:
         return ""
     text = f"构图锚点（必须精确遵守）：{a['位置']}；{a['尺度']}。"
     if shot.get("站姿"):
-        text += " 站姿：主体下端是双脚踩在地面/地毯上，不是坐在凳子上。"
+        text += (" 站姿：主体下端是【双脚踩在地面/地毯上】，"
+                 "绝对不能是坐在凳子上、也绝对不能是踩在凳面上；"
+                 "她自己的空凳子立在她身侧的地板上。")
     return text
 
 
@@ -628,6 +798,7 @@ def common_block(cfg: dict, shot: dict, topic: str, cam: dict = None) -> str:
         short = cfg["角色简写"]
         looks = cfg.get("角色长相", {})
         feats = cfg.get("角色不可变特征", {}) or {}
+        bans = cfg.get("角色形象禁区", {}) or {}
         seats = ordered_seats(cfg)
         order = "、".join(short[s["角色"]] for s in seats)
         stool_colors = "、".join(s["凳子颜色"] for s in seats)
@@ -641,6 +812,10 @@ def common_block(cfg: dict, shot: dict, topic: str, cam: dict = None) -> str:
             "五个角色横向排开，占满画面中下部。",
             "",
         ]
+        # 背镜头的凳子清单（带坐标）
+        sc = stool_clause(cfg, shot, hook, shot_size)
+        if sc:
+            out += [sc]
         # 背镜头也锁特征：背影同样要能认出是谁（帽子颜色、卷轴、天平底座…）
         lock_lines = []
         for s in seats:
@@ -648,7 +823,10 @@ def common_block(cfg: dict, shot: dict, topic: str, cam: dict = None) -> str:
             items = feats.get(c) or []
             if not items:
                 continue
-            lock_lines.append(f"· {c}：{looks.get(c, '')}；必须逐项画成：" + "、".join(items))
+            ban = bans.get(c) or []
+            ban_s = ("；⚠️ 形象禁区：" + "；".join(ban)) if ban else ""
+            lock_lines.append(f"· {c}：{looks.get(c, '')}；必须逐项画成："
+                              + "、".join(items) + ban_s)
         if lock_lines:
             out += [
                 "[角色锁定]",
@@ -681,7 +859,11 @@ def common_block(cfg: dict, shot: dict, topic: str, cam: dict = None) -> str:
         if standing:
             role_line = (
                 f"画面{seat['正面镜头位置']}的位置上，{cfg['角色长相'][shot['说话人']]}"
-                f"正站着发言，她自己那把{seat['凳子颜色']}的独立小圆凳空在一边。"
+                f"双脚踩在【地板/地毯】上正站着发言，"
+                f"她自己的那把{seat['凳子颜色']}的独立小圆凳立在她【身侧的地板上】、"
+                f"凳面是空的没人坐。"
+                f"⚠️ 她【不是】站在凳子上、也不是踩在凳面上，"
+                f"凳子在她脚边的地上，和她是分开的两件东西。"
             )
         else:
             role_line = (
@@ -697,6 +879,10 @@ def common_block(cfg: dict, shot: dict, topic: str, cam: dict = None) -> str:
         if stool_detail:
             out.append(f"凳子细节：{stool_detail}。")
         out += [neighbor_clause(cfg, seat, shot_size, hook, shot), ""]
+        # 凳子清单（带坐标 + 纵深）
+        sc = stool_clause(cfg, shot, hook, shot_size)
+        if sc:
+            out += [sc]
         lock = identity_lock_clause(cfg, shot, shot_size, hook)
         if lock:
             out += [lock]
@@ -748,6 +934,12 @@ def diff_block(cfg: dict, shot: dict, frame: str, lines_map: dict, topic: str = 
     eff = shot.get(eff_key)
     if eff and eff != "无":
         out.append(f"特效：{eff}")
+        # ⚠️ 2026-12-18 实测踩坑：003 尾帧写了「半透明的幽蓝紫色文字引用标记」，
+        #    模型就真的画出了「标注规则 第3项」这样的可读文字——
+        #    直接违反「无文字水印」这条硬约束。
+        #    特效只能是【图形/光效】，不能是文字。
+        out.append("⚠️ 特效只画成抽象的图形、光点、光晕、符号，"
+                   "绝对不能出现任何可读的文字、汉字、字母、数字或字幕条")
 
     # 情绪表情：让画面表情跟配音情绪对上（声音和脸不能各说各话）
     sp = shot.get("说话人")
@@ -822,9 +1014,11 @@ def assemble(cfg: dict, shot: dict, frame: str, topic: str, lines_map: dict,
         "相同的本体造型与道具（例如天平精灵必须是天平底座 + 两个托盘 + 翻开的蓝书，"
         "月球精灵必须是带陨石坑的银白圆球，鲸鱼/章鱼保持动物本体，不能变成人形角色）。"
         "邻座仍留在首帧的同一侧、露出同样的部分（不能换边、不能消失、不能换成别的角色）。",
+        "每一把小圆凳也必须和首帧一模一样：颜色不能变、位置不能变、"
+        "空着的凳子必须仍然是空的（不能突然多出人坐）。",
         "",
         "[重要约束]",
-        "背景、机位、角色位置、角色造型、邻座挂接、画风、光线必须与首帧完全一致。"
+        "背景、机位、角色位置、角色造型、邻座挂接、凳子颜色与位置、画风、光线必须与首帧完全一致。"
         "不要重新构图，不要改变角色大小和位置，不要新增或删除任何元素。",
         common_cfg["禁止"],
     ])
@@ -875,6 +1069,9 @@ def video_prompt(cfg: dict, shot: dict, topic: str, cam: dict = None) -> str:
         emo_name, _ = emotion_for_shot(shot)
         emo = emotion_cfg(emo_name)
         out.append(f"情绪表情：{emo.get('表情', '')}")
+    # ⚠️ 凳子清单不在这里重复写——common_block() 里已经带了一份。
+    #    （早先在这里再写一次，导致视频提示词出现两份完全一样的[凳子清单]，
+    #      浪费 token 还让模型觉得凳子数量翻倍。）
     out.append("")
 
     # ---- 嘴型：只说「开合」，绝不带台词原文 / 方言 / 引号对白 ----
@@ -926,6 +1123,24 @@ def video_prompt(cfg: dict, shot: dict, topic: str, cam: dict = None) -> str:
             out.append(f"· {c}：{'、'.join(items)}——{eg}")
         out.append("以上特征在每一帧都必须和首帧一模一样，"
                    "不能因为运动、运镜、光影变化而重新设计。")
+
+    # ---- 凳子在运动中也不能漂 ----
+    # 2026-12-18 实测：视频里凳子的颜色会自己变（红凳漂成木色）、
+    # 位置会自己挪、空凳会突然多出人坐。所以凳子也要写进「保持不变」。
+    seat_idx_v = build_seat_index(cfg)
+    stool_lines = []
+    for c in (shot.get("角色") or []):
+        s = seat_idx_v.get(c) or {}
+        col = s.get("凳子颜色", "")
+        if not col:
+            continue
+        stool_lines.append(f"· {c}的{col}小圆凳——颜色不能变、"
+                           f"位置不能挪动、不能凭空消失、"
+                           f"不能变成别的颜色或别的凳子")
+    if stool_lines:
+        out.append("\n".join(stool_lines))
+        out.append("凳子在整段视频里必须和首帧一模一样："
+                   "颜色不能变、位置不能挪、空着的凳子必须一直是空的。")
 
     out += ["", "[约束]", common_cfg["禁止"], "背景保持静止不变。无文字水印，无镜头转场。", ""]
     text = "\n".join(out)
