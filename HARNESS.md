@@ -253,8 +253,19 @@ python3 pipeline/episode_builder.py --topic 西游记
 
 ### 角色外观一致性（跨镜头）
 
-`GenerateImage` 是**纯文生图**——参考图 `assets/images/角色/*/base.png` 不喂进模型，
-所以**角色长得像不像，取决于 prompt 里有没有把颜色写死**。
+> ⚠️ 2026-12-18 实测更正：以前这里写的是「`GenerateImage` 是纯文生图，
+> 参考图不喂进模型」——**这是错的**。实测它**支持参考图**
+> （传 `image_paths` 后房间布局和角色造型逐像素级复刻参考图）。
+> 所以一致性现在有「参考图 + prompt 文字」双重保险。
+
+**参考图策略**（`prompt_engine.ref_paths_for_shot()` 自动算好，写进图像生成任务清单）：
+
+| 帧 | 参考图 |
+|---|---|
+| 首帧 | 基准场景图 `assets/images/场景/打标室/base.png` + 本镜入画角色的 `assets/images/角色/{角色名}/base.png` |
+| 尾帧 | **本镜首帧.jpg**（第一张）+ 基准图 + 角色图 |
+
+**但文字描述依然必须把颜色写死** —— 参考图锁不住「配置写错的东西」。
 
 2026-12-18 实测踩坑（同一个角色连续两次）：智谱清言的眼镜在 004 画成黑框、005 画成银框
 （参考图是黑框）。根因是**配置本身就写错了**，而且不止一处：
@@ -267,6 +278,8 @@ python3 pipeline/episode_builder.py --topic 西游记
 
 > ⭐ **铁律：颜色词必须限定范围**（「脑袋是米白色，只有底座是银色金属」），
 > 位置词要写具体（「戴在眼睛位置」，不要写「头上戴」）。
+> 这两条在有参考图之后依然成立——因为配置本身可能写错，
+> 而模型是照着配置（而非参考图）理解「该长什么样」的。
 
 现在有四道闸门（详见 [harness/GENERATE.md](harness/GENERATE.md)「角色一致性」小节）：
 
@@ -285,7 +298,7 @@ python3 pipeline/episode_builder.py --topic 西游记
 | 环节 | 方案 | 说明 |
 |---|---|---|
 | 配音 | **edge-tts**（免费免 Key） | 必须 7.4+；音色/语速/音调硬约束，缺一项直接报错 |
-| 图像 | **Trae 内置 GenerateImage** | 纯文生图，不支持参考图 → 角色一致性靠详细外观描述 |
+| 图像 | **Trae 内置 GenerateImage** | **支持参考图**（传 `image_paths`）→ 房间布局/角色造型逐像素级复刻参考图；文字描述负责补充和纠偏 |
 | 视频 | **Trae 内置 GenerateVideo** | 首帧 → 视频，不做首尾帧插值；`duration` 有序列化 bug 不能传 |
 | 合成 | **剪映 12 + ffmpeg 兜底** | `draft_info.json` 含视频轨/音频轨/2 条字幕轨；装进剪映草稿目录靠 `jianying_install.py`（剪映 Mac 不能导入 JSON） |
 

@@ -447,9 +447,28 @@ def build_voice_tasks(ep: dict) -> str:
 
 
 def build_image_tasks(ep: dict, topic: str) -> str:
-    """图像生成任务清单（机器读）"""
+    """
+    图像生成任务清单（机器读）
+
+    ⭐ 2026-12-18 实测纠正：GenerateImage 【支持参考图】
+       （传 image_paths 后房间布局/角色造型逐像素级复刻参考图）
+       所以每个任务都带完整的参考图列表：
+         首帧 → 基准场景图 + 本镜入画角色的参考图
+         尾帧 → 本镜首帧（最强锚）+ 基准场景图 + 角色参考图
+    """
+    from pipeline.prompt_engine import ref_paths_for_shot, load_cfg
+
+    cfg = load_cfg()
+    base = ROOT / "assets" / "images" / "场景" / "打标室" / "base.png"
+
     tasks = []
     for shot in ep["镜头"]:
+        refs_first = ref_paths_for_shot(cfg, shot, None, is_tail=False)
+        refs_tail = ref_paths_for_shot(cfg, shot, None, is_tail=False)
+        # 尾帧的第一参考图是【本镜首帧】——它在首帧生成后才存在，
+        # 所以这里写成动态引用，Agent 生成尾帧时把它替换成实际路径。
+        tail_refs = [_rel(p) for p in refs_tail]
+        tail_refs.insert(0, f"{shot['文件夹']}/首帧.jpg  # 生成完首帧后才有")
         tasks.append({
             "镜头": shot["序号"],
             "文件夹": shot["文件夹"],
@@ -458,15 +477,29 @@ def build_image_tasks(ep: dict, topic: str) -> str:
             "首帧prompt": f"{shot['文件夹']}/首帧.txt",
             "尾帧prompt": f"{shot['文件夹']}/尾帧.txt",
             "首帧输出": f"{shot['文件夹']}/首帧.jpg",
-            "参考图": "assets/images/场景/打标室/base.png",
+            "尾帧输出": f"{shot['文件夹']}/尾帧.jpg",
+            # ⭐ 参考图列表（相对仓库根目录）
+            "首帧参考图": [_rel(p) for p in refs_first],
+            "尾帧参考图": tail_refs,
+            "参考图入参名": "image_paths",
             "尺寸": "2560x1440",
         })
     return yaml.safe_dump(
         {"引擎": "trae-builtin/GenerateImage",
-         "说明": "只生成首帧；尾帧prompt保留做参考，不作插值约束",
+         "说明": "首帧和尾帧都要生成。参考图让房间布局/角色造型跨镜头锁定；"
+                 "尾帧把本镜首帧当第一参考图，这是首尾帧一致性的根本解法",
+         "参考图策略": "首帧=基准图+角色图；尾帧=本镜首帧+基准图+角色图",
          "尺寸": "2560x1440", "任务": tasks},
         allow_unicode=True, sort_keys=False
     )
+
+
+def _rel(p) -> str:
+    """转成相对仓库根目录的路径（清单要可读、可跨机器）"""
+    try:
+        return str(Path(p).resolve().relative_to(ROOT))
+    except Exception:
+        return str(p)
 
 
 def build_video_tasks(ep: dict) -> str:

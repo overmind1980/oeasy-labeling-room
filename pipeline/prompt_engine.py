@@ -17,13 +17,20 @@
 #   首帧和尾帧的 [画风][机位][背景][角色][光线] 段来自同一个函数、
 #   同一份配置，逐字相同。模型看到的"画面底子"完全一致。
 #
-# 【第二层】尾帧锚定引导语
-#   GenerateImage 是纯文生图（不支持参考图），模型没看过首帧。
-#   所以尾帧开头必须明说："这是同一场景同一镜头的后续帧，
+# 【第二层】参考图锚定（2026-12-18 实测纠正）
+#   之前这里写的是「GenerateImage 是纯文生图（不支持参考图）」—— WRONG。
+#   实测 A/B 对照证明它【支持参考图】：传 image_paths 后，
+#   房间布局/画风/角色造型逐像素级复刻参考图，
+#   连 prompt 里的修改指令（「改成坐小圆凳」）都能精确执行。
+#   所以尾帧也应该把【首帧本身】当参考图传进去，
+#   而不是靠 prompt 文字描述「这是同一场景的后续帧」。
+#
+# 【第三层】尾帧锚定引导语
+#   即使有参考图，尾帧开头仍要明说："这是同一场景同一镜头的后续帧，
 #   构图与首帧完全相同，只改变下面列出的几处"。
 #   差异清单放在最后，形成"保持一致"+"允许变化"的双向夹逼。
 #
-# 【第三层】生成后自动校验
+# 【第四层】生成后自动校验
 #   pipeline/consistency_check.py 比对首尾帧的感知哈希和结构差异，
 #   超过阈值就报警，防止不一致的首尾帧被送进视频模型。
 #
@@ -70,6 +77,64 @@ def load_video_banned() -> list:
     engine = yaml.safe_load(ENGINE_CFG.read_text(encoding="utf-8")) or {}
     v = (engine.get("视频引擎") or {}).get("视频提示词") or {}
     return [w for w in (v.get("禁用词") or []) if w]
+
+
+# ----------------------------------------------------------------
+# ⭐ 参考图（2026-12-18 实测：GenerateImage 支持参考图）
+#
+# ============ 实测证据 ============
+#
+# 同一句 prompt，只差一个参考图入参：
+#   无参考图 → 完全不同的房间（白墙+沙发+挂画，没书架没壁炉没窗），
+#              五个角色变成真人，游戏原设全丢
+#   有参考图 → 房间布局逐像素级复刻（左书架/正中幕布/右壁炉/右窗/地毯），
+#              五个角色造型与参考图一致，
+#              连 prompt 里「改成坐小圆凳」的修改指令都精确执行了
+#
+# ⚠️ 工具的 JSON schema 里【没列出】这个入参，但传了确实生效。
+#    所以别照 schema 改回去。
+#
+# ============ 参考图策略 ============
+#
+#   首帧：基准图（base.png）+ 本镜主角的角色参考图
+#         → 角色造型由角色参考图锁定，不用全靠 prompt 文字描述
+#   尾帧：本镜【首帧】+ 基准图
+#         → 构图由首帧锁定，这是首尾帧一致性的根本解法
+# ----------------------------------------------------------------
+BASE_REF = ROOT / "assets" / "images" / "场景" / "打标室" / "base.png"
+ROLE_REF_DIR = ROOT / "assets" / "images" / "角色"
+
+
+def ref_paths_for_shot(cfg: dict, shot: dict, episode_dir: Path | None = None,
+                       is_tail: bool = False) -> list:
+    """
+    算出这个镜头该传哪些参考图（返回存在的路径列表）。
+
+    is_tail=True 时用【本镜首帧】当第一参考图。
+    """
+    out = []
+
+    # 1) 尾帧 → 本镜首帧（最强的锚）
+    if is_tail and episode_dir:
+        first = episode_dir / (shot.get("文件夹") or "") / "首帧.jpg"
+        if first.exists():
+            out.append(first)
+
+    # 2) 基准场景图
+    if BASE_REF.exists():
+        out.append(BASE_REF)
+
+    # 3) 角色参考图（只取入画的主角 + 邻座）
+    #    目录结构：assets/images/角色/{角色名}/base.png
+    if ROLE_REF_DIR.exists():
+        for cid in (shot.get("角色") or []):
+            for ext in (".png", ".jpg", ".jpeg", ".webp"):
+                cand = ROLE_REF_DIR / cid / f"base{ext}"
+                if cand.exists():
+                    out.append(cand)
+                    break
+
+    return out
 
 
 def load_episode(topic: str) -> dict:
@@ -148,8 +213,8 @@ def stool_clause(cfg: dict, shot: dict, hook: dict, shot_size: str) -> str:
       · 归属（谁的凳子 / 是不是空的）
 
     ⚠️ 坐标是这个项目「屋子俯视图」的文字版。
-    GenerateImage 是纯文生图不支持参考图，所以俯视图只能当工程图纸，
-    把它的坐标关系转成百分比写进 prompt。
+    ⚠️ 2026-12-18：GenerateImage 现在支持参考图了（实测房间/角色能逐像素复刻），
+       但参考图【不保证每把凳子的颜色和位置】——凳子仍要靠这份清单钉死。
     """
     seat_idx = build_seat_index(cfg)
     back = shot.get("拍摄方向", "正面") == "背镜头"
