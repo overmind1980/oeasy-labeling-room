@@ -21,7 +21,8 @@ from pathlib import Path
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
 
-from pipeline.roles import load_roles, voice_cfg  # noqa: E402
+from pipeline.roles import default_emotion, load_roles, voice_cfg  # noqa: E402
+from pipeline.voice_providers import apply_emotion  # noqa: E402
 
 # 台词本里可能出现的角色写法 → 角色标识（中文）
 # 台词本现在直接写中文标识（深度求索/月之暗面/豆包/智谱清言/MiniMax），
@@ -111,6 +112,26 @@ def parse_lines(lines_path: Path) -> list:
     return shots
 
 
+def parse_emotions(lines_path: Path) -> dict:
+    """
+    解析情绪本：镜头N | 角色 | 情绪 → {镜头N: 情绪名}
+
+    文件不存在就返回空 dict——情绪是增强项，
+    没有情绪本时按角色默认情绪走，不影响旧集。
+    """
+    out = {}
+    if not lines_path.exists():
+        return out
+    for raw in lines_path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith(">") or line.startswith("---"):
+            continue
+        m = re.match(r"^(镜头\d+)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*$", line)
+        if m:
+            out[m.group(1)] = m.group(3).strip()
+    return out
+
+
 def probe_duration(path: Path) -> float:
     """用 ffprobe 拿真实时长（秒）"""
     try:
@@ -124,9 +145,10 @@ def probe_duration(path: Path) -> float:
         return 0.0
 
 
-async def synth(text: str, voice: str, rate: str, pitch: str, out_mp3: Path):
+async def synth(text: str, voice: str, rate: str, pitch: str, out_mp3: Path,
+                volume: str = "+0%"):
     import edge_tts
-    com = edge_tts.Communicate(text, voice, rate=rate, pitch=pitch)
+    com = edge_tts.Communicate(text, voice, rate=rate, pitch=pitch, volume=volume)
     await com.save(str(out_mp3))
 
 
@@ -153,7 +175,8 @@ def synthesize_with_provider(text: str, v: dict, out_wav: Path) -> tuple:
         with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tf:
             mp3 = Path(tf.name)
         try:
-            asyncio.run(synth(text, v["音色"], v["语速"], v["音调"], mp3))
+            asyncio.run(synth(text, v["音色"], v["语速"], v["音调"], mp3,
+                              v.get("音量", "+0%")))
             to_wav(mp3, out_wav)
         finally:
             mp3.unlink(missing_ok=True)
@@ -182,7 +205,8 @@ def synthesize_with_provider(text: str, v: dict, out_wav: Path) -> tuple:
         with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tf:
             mp3 = Path(tf.name)
         try:
-            asyncio.run(synth(text, v["音色"], v["语速"], v["音调"], mp3))
+            asyncio.run(synth(text, v["音色"], v["语速"], v["音调"], mp3,
+                              v.get("音量", "+0%")))
             to_wav(mp3, out_wav)
         finally:
             mp3.unlink(missing_ok=True)
@@ -236,8 +260,11 @@ def main():
         sys.exit(1)
 
     shots = parse_lines(lines_path)
+    emo_map = parse_emotions(ep / "剧本" / "情绪本.txt")
     folder_map = load_shot_folders(topic)
     print(f"📖 台词本：{lines_path}")
+    if emo_map:
+        print(f"🎭 情绪本：解析到 {len(emo_map)} 条情绪")
     print(f"🎬 解析到 {len(shots)} 条台词\n")
 
     results = []
@@ -254,11 +281,17 @@ def main():
             continue
 
         cfg = load_voice_cfg(role)
+
+        # ---- 情绪叠加到配音参数 ----
+        emo_name = emo_map.get(shot) or default_emotion(role)
+        cfg = apply_emotion(cfg, emo_name)
+
         wav = shot_dir / "配音.wav"
 
         print(f"  🎤 {shot} → {folder}")
         print(f"     角色 {role}（{cfg['音色名称']}·{cfg['性别']}·{cfg['年龄段']}）")
         print(f"     音色 {cfg['音色']} | 语速 {cfg['语速']} | 音调 {cfg['音调']}")
+        print(f"     情绪 {emo_name}")
         print(f"     台词 {text[:28]}{'…' if len(text) > 28 else ''}")
 
         try:
@@ -268,6 +301,7 @@ def main():
             results.append({
                 "shot": shot, "folder": folder, "role": role, "text": text,
                 "音色": cfg["音色"], "语速": cfg["语速"], "音调": cfg["音调"],
+                "情绪": emo_name,
                 "提供方": provider,
                 "file": f"{folder}/配音.wav", "duration": dur,
             })

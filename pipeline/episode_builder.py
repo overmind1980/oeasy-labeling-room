@@ -28,7 +28,9 @@ import yaml
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
 
-from pipeline.roles import load_roles, subtitle_style, support_color, voice_cfg  # noqa: E402
+from pipeline.roles import (  # noqa: E402
+    default_emotion, emotion_cfg, load_roles, subtitle_style, support_color, voice_cfg,
+)
 
 EPISODES_DIR = ROOT / "config" / "剧集"
 OUTPUT_ROOT = ROOT / "episodes_output"
@@ -199,6 +201,8 @@ def build_script_md(ep: dict, cfg: dict, topic: str) -> str:
             sp = shot["说话人"]
             sub = subtitle_style(sp)
             vf = voice_cfg(sp)
+            emo_name = shot.get("情绪") or default_emotion(sp)
+            emo = emotion_cfg(emo_name)
             who = ROLE_CN.get(sp, sp)
             if shot.get("说话人说明"):
                 who += f"（{shot['说话人说明']}）"
@@ -209,6 +213,8 @@ def build_script_md(ep: dict, cfg: dict, topic: str) -> str:
             lines.append(f"- 字幕显示为：**{sub.get('名字', sp)}：{shot['台词']}**")
             lines.append(f"- 配音：{vf.get('音色名称', '')}（{vf.get('音色', '')}，"
                          f"语速 {vf.get('语速', '')}，音调 {vf.get('音调', '')}）")
+            lines.append(f"- **情绪**：{emo_name}（{emo.get('说明', '')}）——"
+                         f"表情：{emo.get('表情', '')}")
             lines.append("")
         else:
             lines.append("（无台词，纯画面）")
@@ -234,6 +240,31 @@ def build_lines_txt(ep: dict) -> str:
         code = ROLE_CODE.get(shot.get("说话人"), "无")
         text = (shot.get("台词") or "").strip()
         out.append(f"镜头{shot['序号']} | {code} | {text}")
+    out.append("")
+    return "\n".join(out)
+
+
+def build_emotion_txt(ep: dict) -> str:
+    """
+    情绪本（喂 TTS）——镜头号 | 角色标识 | 情绪
+
+    为什么单独一个文件而不是塞进台词本：
+    台词本是「逐字原文」，字幕/配音/审核都靠它对齐，动不得；
+    情绪是「怎么念」，独立成表，TTS 按它调参。
+    """
+    out = [
+        "# ============================================================",
+        "# 情绪本 · 每个镜头用什么情绪念（pipeline/tts_generator.py 按这个格式解析）",
+        "# 格式：镜头号 | 角色标识 | 情绪（情绪名见 config/情绪.yaml）",
+        "# ============================================================",
+        "",
+    ]
+    for shot in ep["镜头"]:
+        role = shot.get("说话人")
+        if not role:
+            continue
+        emo = shot.get("情绪") or default_emotion(role)
+        out.append(f"镜头{shot['序号']} | {role} | {emo}")
     out.append("")
     return "\n".join(out)
 
@@ -371,6 +402,8 @@ def build_voice_tasks(ep: dict) -> str:
         c = support_color(code) or {}
         sub = subtitle_style(code)
         vf = voice_cfg(code)
+        emo_name = shot.get("情绪") or default_emotion(code)
+        emo = emotion_cfg(emo_name)
         tasks.append({
             "镜头": shot["序号"],
             "文件夹": shot["文件夹"],
@@ -380,6 +413,9 @@ def build_voice_tasks(ep: dict) -> str:
             "音色": vf.get("音色", ""),
             "语速": vf.get("语速", ""),
             "音调": vf.get("音调", ""),
+            "情绪": emo_name,
+            "情绪说明": emo.get("说明", ""),
+            "情绪表情": emo.get("表情", ""),
             "台词": shot.get("台词", ""),
             "输出": f"{shot['文件夹']}/配音.wav",
             "字幕颜色": c.get("字幕颜色", ""),
@@ -473,6 +509,7 @@ def build(topic: str):
 
     put(script_dir / f"{topic}剧本.md", build_script_md(ep, cfg, topic))
     put(script_dir / "台词本.txt", build_lines_txt(ep))
+    put(script_dir / "情绪本.txt", build_emotion_txt(ep))
     put(script_dir / "语音生成任务清单.yaml", build_voice_tasks(ep))
     put(script_dir / "图像生成任务清单.yaml", build_image_tasks(ep, topic))
     put(script_dir / "视频生成任务清单.yaml", build_video_tasks(ep))

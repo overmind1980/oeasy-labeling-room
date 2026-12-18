@@ -123,6 +123,66 @@ def _to_wav(src: Path, dst: Path):
 
 
 # ----------------------------------------------------------------
+# 情绪 → 韵律 / emotion 参数
+# ----------------------------------------------------------------
+def _pct(base: str, delta: str) -> str:
+    """
+    百分比叠加：base "+8%" + delta "+12%" → "+20%"；"-2%" + "-8%" → "-10%"
+    """
+    def _num(x):
+        s = str(x or "0").strip().rstrip("%")
+        try:
+            return float(s)
+        except ValueError:
+            return 0.0
+    total = _num(base) + _num(delta)
+    return f"{total:+.0f}%"
+
+
+def _hz(base: str, delta: str) -> str:
+    """音调叠加："-15Hz" + "+8Hz" → "-7Hz" """
+    def _num(x):
+        s = str(x or "0").strip().replace("Hz", "").replace("hz", "")
+        try:
+            return float(s)
+        except ValueError:
+            return 0.0
+    total = _num(base) + _num(delta)
+    return f"{total:+.0f}Hz"
+
+
+def apply_emotion(v: dict, emotion: str) -> dict:
+    """
+    把情绪叠加到角色的配音参数上，返回新的参数副本。
+
+    · edge-tts：情绪 → 语速/音调/音量偏移（它没有真正的情感标签，
+      只能靠这三个物理量近似——所以「生气」会更快更响，「心疼」更慢更轻）
+    · minimax：情绪 → 真正的 emotion 参数（happy/sad/angry/calm…）
+    """
+    from pipeline.roles import emotion_cfg
+
+    if not emotion:
+        return v
+
+    e = emotion_cfg(emotion)
+    out = dict(v)
+    out["情绪"] = emotion
+
+    if out.get("提供方") == "edge-tts":
+        edge = e.get("edge") or {}
+        out["语速"] = _pct(out.get("语速", "+0%"), edge.get("语速", "+0%"))
+        out["音调"] = _hz(out.get("音调", "+0Hz"), edge.get("音调", "+0Hz"))
+        out["音量"] = edge.get("音量", "+0%")
+    else:
+        # 其它提供方：情绪走「提供方参数.情感」
+        params = dict(out.get("提供方参数") or {})
+        params["情感"] = e.get("minimax") or params.get("情感") or "neutral"
+        out["提供方参数"] = params
+
+    return out
+
+
+# ----------------------------------------------------------------
 # 提供方实现
 # ----------------------------------------------------------------
 def _edge_tts(text: str, v: dict, out_wav: Path):
@@ -132,7 +192,11 @@ def _edge_tts(text: str, v: dict, out_wav: Path):
     import edge_tts
 
     async def run():
-        comm = edge_tts.Communicate(text, v["音色"], rate=v["语速"], pitch=v["音调"])
+        comm = edge_tts.Communicate(
+            text, v["音色"],
+            rate=v["语速"], pitch=v["音调"],
+            volume=v.get("音量", "+0%"),
+        )
         await comm.save(str(mp3))
 
     with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tf:

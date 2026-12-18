@@ -44,7 +44,9 @@ EPISODES_DIR = ROOT / "config" / "剧集"
 ENGINE_CFG = ROOT / "config" / "引擎.yaml"
 
 sys.path.insert(0, str(ROOT))
-from pipeline.roles import load_roles, subtitle_style, support_color, voice_cfg  # noqa: E402
+from pipeline.roles import (  # noqa: E402
+    default_emotion, emotion_cfg, load_roles, subtitle_style, support_color, voice_cfg,
+)
 
 
 def load_cfg() -> dict:
@@ -701,6 +703,13 @@ def diff_block(cfg: dict, shot: dict, frame: str, lines_map: dict, topic: str = 
     if eff and eff != "无":
         out.append(f"特效：{eff}")
 
+    # 情绪表情：让画面表情跟配音情绪对上（声音和脸不能各说各话）
+    sp = shot.get("说话人")
+    if sp:
+        emo_name = shot.get("情绪") or default_emotion(sp)
+        emo = emotion_cfg(emo_name)
+        out.append(f"情绪表情：{emo_name}——{emo.get('表情', '')}")
+
     real_line = lines_map.get(f"镜头{shot['序号']}", "")
     if real_line and shot["说话人"]:
         speaker = shot["说话人"]
@@ -804,6 +813,12 @@ def video_prompt(cfg: dict, shot: dict, topic: str, cam: dict = None) -> str:
     eff = shot.get("特效_尾帧")
     if eff and eff != "无":
         out.append(f"特效：{eff}")
+    # 情绪表情：视频里角色的表情跟着情绪走（声音有情绪，脸也得有）
+    sp = shot.get("说话人")
+    if sp:
+        emo_name = shot.get("情绪") or default_emotion(sp)
+        emo = emotion_cfg(emo_name)
+        out.append(f"情绪表情：{emo.get('表情', '')}")
     out.append("")
 
     # ---- 嘴型：只说「开合」，绝不带台词原文 / 方言 / 引号对白 ----
@@ -850,6 +865,8 @@ def dialogue_txt(shot: dict, line: str) -> str:
     else:
         mode = "角色本人开口说话（嘴巴要动）"
     name = sub.get("名字") or sp
+    emo_name = shot.get("情绪") or default_emotion(sp)
+    emo = emotion_cfg(emo_name)
     lines = [
         head,
         "",
@@ -859,6 +876,8 @@ def dialogue_txt(shot: dict, line: str) -> str:
         f"发声方式：{mode}",
         f"配音音色：{vf.get('音色名称', '')}（{vf.get('音色', '')}，"
         f"语速 {vf.get('语速', '')}，音调 {vf.get('音调', '')}）",
+        f"情绪：{emo_name}（{emo.get('说明', '')}）",
+        f"情绪表情：{emo.get('表情', '')}",
         f"配音文件：配音.wav",
     ]
     return "\n".join(lines) + "\n"

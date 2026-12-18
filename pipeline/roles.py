@@ -109,6 +109,48 @@ def voice_cfg(ident: str) -> dict:
     return cfg
 
 
+def load_emotions() -> dict:
+    """
+    读 config/情绪.yaml，返回 {情绪名: 配置}。
+
+    情绪表是「台词怎么念」的唯一权威：
+      edge    → 语速/音调/音量偏移（edge-tts 只能靠这三个物理量近似情绪）
+      minimax → 真正的 emotion 参数（happy/sad/angry/calm…）
+      表情     → 写进剧本/分镜，让画面表情跟声音对得上
+    """
+    f = ROOT / "config" / "情绪.yaml"
+    if not f.exists():
+        return {}
+    data = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+    return data.get("情绪") or {}
+
+
+def emotion_cfg(name: str, ident: str = "") -> dict:
+    """
+    取一个情绪的配置。找不到就报错，不静默兜底——
+    情绪写错名字却没人发现，最后成片还是平的。
+
+    ident 给了角色标识时，先查角色的「说话.默认情绪」。
+    """
+    table = load_emotions()
+    if not table:
+        raise SystemExit("❌ 找不到 config/情绪.yaml")
+    if name not in table:
+        raise SystemExit(
+            f"❌ 情绪 {name!r} 不在 config/情绪.yaml 里\n"
+            f"   可用：{'、'.join(table)}"
+        )
+    cfg = dict(table[name])
+    cfg["名称"] = name
+    return cfg
+
+
+def default_emotion(ident: str) -> str:
+    """角色的默认情绪（角色 YAML 的 说话.默认情绪），没有就「平静」"""
+    r = load_roles().get(ident) or {}
+    return ((r.get("说话") or {}).get("默认情绪")) or "平静"
+
+
 def display_name(ident: str) -> str:
     """标识 → 中文名（剧本里显示用）"""
     roles = load_roles()
