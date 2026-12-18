@@ -35,10 +35,10 @@
 # 第一层：形象资源 — 引擎用来控制"长什么样"
 # ------------------------------------------------------------
 形象:
-  主立绘: assets/images/角色/豆包/base.png
+  主立绘: assets/images/角色/豆包/base.*
   表情图: {}
   参考图:
-    - assets/images/角色/豆包/base.png
+    - assets/images/角色/豆包/base.*
   画风标签: [3d-render, soft, cartoon, cute-chibi, rounded-shape, bright, warm, red-scarf]
   # 外观描述：AI 生成时的文字 prompt 片段，角色一致性的唯一保证
   外观描述: >

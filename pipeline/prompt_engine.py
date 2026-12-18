@@ -101,8 +101,46 @@ def load_video_banned() -> list:
 #   尾帧：本镜【首帧】+ 基准图
 #         → 构图由首帧锁定，这是首尾帧一致性的根本解法
 # ----------------------------------------------------------------
-BASE_REF = ROOT / "assets" / "images" / "场景" / "打标室" / "base.png"
+# ⚠️ 基准图路径【不写死扩展名】——见 find_ref() 的说明。
+#    （2026-12-18 用户把 base.png 换成了 base.jpg，写死会断链）
 ROLE_REF_DIR = ROOT / "assets" / "images" / "角色"
+
+# 支持的参考图扩展名（按优先级）
+REF_EXTS = (".png", ".jpg", ".jpeg", ".webp")
+
+
+def find_ref(folder: Path, stem: str = "base") -> Path | None:
+    """
+    在目录里找参考图，【不写死扩展名】。
+
+    ============ 为什么需要 ============
+    2026-12-18：用户把 assets/images/场景/打标室/base.png 换成了 base.jpg。
+    如果 harness 里写死 'base.png'，换扩展名就整个链路断掉——
+    参考图找不到 → 一致性回退到「全靠 prompt 文字」→ 凳子又画错。
+
+    所以：约定「文件名 stem 固定，扩展名随便」。
+    查找顺序按 REF_EXTS 优先级，命中第一个就停。
+    """
+    if not folder.exists():
+        return None
+    for ext in REF_EXTS:
+        cand = folder / f"{stem}{ext}"
+        if cand.exists():
+            return cand
+    # 兜底：目录里只有一张图就直接用它（允许用户随便改名）
+    imgs = sorted(p for p in folder.iterdir()
+                  if p.is_file() and p.suffix.lower() in REF_EXTS)
+    return imgs[0] if imgs else None
+
+
+def scene_ref_path() -> Path | None:
+    """场景基准图（assets/images/场景/打标室/base.*）"""
+    return find_ref(ROOT / "assets" / "images" / "场景" / "打标室")
+
+
+def role_ref_path(cid: str) -> Path | None:
+    """角色参考图（assets/images/角色/{角色名}/base.*）"""
+    return find_ref(ROLE_REF_DIR / cid)
 
 
 def ref_paths_for_shot(cfg: dict, shot: dict, episode_dir: Path | None = None,
@@ -120,19 +158,16 @@ def ref_paths_for_shot(cfg: dict, shot: dict, episode_dir: Path | None = None,
         if first.exists():
             out.append(first)
 
-    # 2) 基准场景图
-    if BASE_REF.exists():
-        out.append(BASE_REF)
+    # 2) 基准场景图（扩展名自动探测）
+    base = scene_ref_path()
+    if base:
+        out.append(base)
 
-    # 3) 角色参考图（只取入画的主角 + 邻座）
-    #    目录结构：assets/images/角色/{角色名}/base.png
-    if ROLE_REF_DIR.exists():
-        for cid in (shot.get("角色") or []):
-            for ext in (".png", ".jpg", ".jpeg", ".webp"):
-                cand = ROLE_REF_DIR / cid / f"base{ext}"
-                if cand.exists():
-                    out.append(cand)
-                    break
+    # 3) 角色参考图（只取入画的主角 + 邻座，扩展名自动探测）
+    for cid in (shot.get("角色") or []):
+        r = role_ref_path(cid)
+        if r:
+            out.append(r)
 
     return out
 
@@ -316,6 +351,15 @@ def stool_clause(cfg: dict, shot: dict, hook: dict, shot_size: str) -> str:
                f"全部是「独立的小圆凳（矮木凳，圆凳面，四条短腿）」，"
                f"彼此分开不连接；不允许出现清单之外的凳子，"
                f"也不允许把某把凳子画成别的颜色")
+    # ⚠️ 2026-12-18：有了参考图之后反而多出一个坑——
+    #    旧版 base.png 里五个角色坐的是【扶手椅/沙发】，参考图会把这个形态带进来，
+    #    实测智谱和 MiniMax 被画成坐在橙色扶手椅上（凳面还不是应援色）。
+    #    （用户后来把 base 换成了「角色坐小圆凳」的版本，但约束保留作为兜底。）
+    #    所以凳子的【形态】必须显式否定掉参考图里的样子。
+    out.append("· ⭐ 凳子的【形态】必须是：【没有任何靠背、没有扶手、没有椅背的矮木凳】，"
+               "只有一个圆形凳面 + 四条短腿。"
+               "绝对不能画成扶手椅、靠背椅、沙发、单人椅、转椅或任何有靠背的椅子；"
+               "参考图里角色所坐的椅子【不要】照抄，本镜他们坐的是小圆凳")
     out.append(f"· 画面里【总共只能有 {len(lines)} 把凳子】，"
                f"一把都不许多；邻座的凳子被画面边缘裁掉后"
                f"只允许露出一个小角，不允许再画出第二把同样的凳子")
@@ -707,6 +751,10 @@ def space_rules_clause(cfg: dict, shot: dict, seat: dict) -> str:
     sit = rules["坐站"]
 
     out = ["[空间规则]", f"座椅：{chair['类型']}。"]
+
+    # 形态禁止：参考图（base.png）里角色坐的是扶手椅，会污染凳子形态
+    if chair.get("形态禁止"):
+        out.append(f"⚠️ {chair['形态禁止']}")
 
     # 数量约束要跟本镜的实际入画凳子数对上：
     # 全景/大全景 = 屋里一共五把；特写/中景 = 只框住镜头里的那几把。

@@ -142,7 +142,7 @@ python3 pipeline/episode_builder.py --topic 西游记
 | **朝向** | 五个角色**都朝向投影幕**；可扭头看左右邻座，但**永远不转身跟人面对面** |
 
 > ⚠️ 铁律以前写错过——harness 里写的是"单人沙发"，生成出来就是**连体长凳 + 所有角色背景一模一样**。
-> 座位模型必须以参考图 `assets/images/场景/打标室/base.png` 为准。
+> 座位模型必须以参考图 `assets/images/场景/打标室/base.*` 为准。
 
 ### ⚠️ 正面镜头左右是镜像的
 
@@ -197,9 +197,9 @@ python3 pipeline/episode_builder.py --topic 西游记
 │   ├── PROJECT.md
 │   └── roles/{角色中文名}.md
 ├── assets/images/
-│   ├── 角色/{深度求索,月之暗面,豆包,智谱清言,MiniMax}/base.png
+│   ├── 角色/{深度求索,月之暗面,豆包,智谱清言,MiniMax}/base.*
 │   ├── 合影/group-photo.png
-│   └── 场景/打标室/base.png
+│   └── 场景/打标室/base.*          ← ⚠️ 只约定 stem=base，扩展名不写死
 └── episodes_output/{题目}/
     ├── 剧本/{题目}剧本.md · 台词本.txt · 配音时长.json · 3个任务清单.yaml
     ├── 分镜头脚本.md
@@ -262,8 +262,14 @@ python3 pipeline/episode_builder.py --topic 西游记
 
 | 帧 | 参考图 |
 |---|---|
-| 首帧 | 基准场景图 `assets/images/场景/打标室/base.png` + 本镜入画角色的 `assets/images/角色/{角色名}/base.png` |
+| 首帧 | 基准场景图 `assets/images/场景/打标室/base.*` + 本镜入画角色的 `assets/images/角色/{角色名}/base.*` |
 | 尾帧 | **本镜首帧.jpg**（第一张）+ 基准图 + 角色图 |
+
+> ⚠️ **参考图的文件名约定：stem 固定（`base`），扩展名随便。**
+> 2026-12-18 用户把 `base.png` 换成了 `base.jpg`——如果 harness 写死扩展名，
+> 换一次就整条链路断掉（参考图找不到 → 一致性回退 → 凳子又画错）。
+> harness 用 `prompt_engine.find_ref()` 自动探测 `.png/.jpg/.jpeg/.webp`，
+> 配置文件里一律写 `base.*`。**别再写死 `base.png`。**
 
 **但文字描述依然必须把颜色写死** —— 参考图锁不住「配置写错的东西」。
 

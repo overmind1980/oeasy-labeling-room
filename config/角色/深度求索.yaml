@@ -44,12 +44,12 @@
 # ------------------------------------------------------------
 形象:
   # 主立绘（已包含：正侧背三视图 + 4 种表情板）
-  主立绘: assets/images/角色/深度求索/base.png
-  # base.png 里内嵌了 4 种表情（开心/生气/惊讶/无聊），引擎可做区域裁切
+  主立绘: assets/images/角色/深度求索/base.*
+  # base.* 里内嵌了 4 种表情（开心/生气/惊讶/无聊），引擎可做区域裁切
   # 如果后续有独立情绪图再补充到这里
   表情图: {}
   参考图:
-    - assets/images/角色/深度求索/base.png
+    - assets/images/角色/深度求索/base.*
   画风标签: [3d-render, soft, cartoon, cute-chibi, rounded-shape, dark-blue, detective-outfit]
   # 外观描述：AI 生成时的文字 prompt 片段，角色一致性的唯一保证
   外观描述: >
@@ -176,7 +176,7 @@
   # 专属视觉特效（抽签池）
   特效: [book-open-focus, magnifying-glass-glow, question-mark-float,
         ink-note-swirl, amber-grid-glow]
-  # base.png 里的 4 种表情：happy(大笑) / angry(严肃) / surprised(惊讶) / disgusted(嫌弃)
+  # base.* 里的 4 种表情：happy(大笑) / angry(严肃) / surprised(惊讶) / disgusted(嫌弃)
   可用表情: [happy, angry, surprised, neutral, disgusted]
   # 邻座反应池：他不是说话人、只挂在画面边缘时抽一条——
   # 必须有态度和动作，不能像静止道具

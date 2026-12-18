@@ -458,7 +458,7 @@ python3 pipeline/video_prompt_guard.py --episode episodes_output/{题目}
 | **站坐** | 默认全坐；月之暗面 可以站着发言（她的凳子仍然在原位空着） |
 
 > ⚠️ 这条铁律以前写错过——harness 里写的是"单人沙发"，生成出来就是**连体长凳 + 所有角色背景一模一样**。
-> 座位模型必须以参考图 `assets/images/场景/打标室/base.png` 为准。
+> 座位模型必须以参考图 `assets/images/场景/打标室/base.*` 为准。
 
 ### ⭐ 凳子的颜色和位置：座位坐标系 + 凳子清单段
 
@@ -840,7 +840,7 @@ GenerateImage(
 
 | 帧 | 参考图顺序 | 作用 |
 |---|---|---|
-| **首帧** | 基准场景图 `assets/images/场景/打标室/base.png` + 本镜入画角色的 `assets/images/角色/{角色名}/base.png` | 锁房间布局 + 角色造型 |
+| **首帧** | 基准场景图 `assets/images/场景/打标室/base.*` + 本镜入画角色的 `assets/images/角色/{角色名}/base.*` | 锁房间布局 + 角色造型 |
 | **尾帧** | **本镜首帧.jpg**（第一张）+ 基准图 + 角色图 | 锁构图——这是首尾帧一致性的根本解法 |
 
 生成任务清单 `episodes_output/{题目}/剧本/图像生成任务清单.yaml` 里
@@ -848,6 +848,31 @@ GenerateImage(
 
 > ⚠️ 尾帧的第一参考图是本镜首帧，**首帧生成完才存在**。
 > 清单里写成 `xxx/首帧.jpg  # 生成完首帧后才有`，Agent 要自己替换成实际路径。
+
+#### ⭐ 参考图的文件名约定：**stem 固定，扩展名随便**
+
+约定：**目录路径 + 文件名 stem（`base`）固定，扩展名不固定**。
+
+| 用途 | 约定路径 | 实际可接受 |
+|---|---|---|
+| 场景基准图 | `assets/images/场景/打标室/base.*` | `base.png` / `base.jpg` / `base.jpeg` / `base.webp` |
+| 角色参考图 | `assets/images/角色/{角色名}/base.*` | 同上 |
+
+**为什么这么约定**：2026-12-18 用户把 `base.png` 换成了 `base.jpg`。
+如果 harness 里写死 `base.png`，换扩展名就整条链路断掉——参考图找不到 →
+一致性回退到「全靠 prompt 文字」→ 凳子又画错。
+
+harness 用 `prompt_engine.find_ref()` 自动探测：
+
+```python
+find_ref(folder, stem="base")
+# 1) 按 REF_EXTS 优先级找 base.png / base.jpg / base.jpeg / base.webp
+# 2) 都没有 → 兜底：目录里只有一张图就直接用它（允许随便改名）
+```
+
+配置文件里也一律写 `base.*`（见 `config/场景/打标室.yaml`、`config/引擎.yaml`）。
+
+> ⚠️ 别再在任何代码/配置里写死 `base.png`。
 
 #### 参考图 vs 文字描述：谁说了算
 
@@ -1062,9 +1087,9 @@ python3 pipeline/jianying_install.py --episode episodes_output/{题目}
 │   ├── app.py                     ← 管理后台（根目录版，支持多集）
 │   └── templates/admin.html       ← 网页界面（含「固定配置」页）
 ├── assets/images/
-│   ├── 角色/{深度求索,月之暗面,豆包,智谱清言,MiniMax}/base.png
+│   ├── 角色/{深度求索,月之暗面,豆包,智谱清言,MiniMax}/base.*
 │   ├── 合影/合影.png
-│   └── 场景/打标室/base.png
+│   └── 场景/打标室/base.*          ← ⚠️ 只约定 stem=base，扩展名不写死
 └── episodes_output/{题目}/
     ├── 剧本/
     │   ├── {题目}剧本.md

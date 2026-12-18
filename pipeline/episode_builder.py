@@ -456,10 +456,9 @@ def build_image_tasks(ep: dict, topic: str) -> str:
          首帧 → 基准场景图 + 本镜入画角色的参考图
          尾帧 → 本镜首帧（最强锚）+ 基准场景图 + 角色参考图
     """
-    from pipeline.prompt_engine import ref_paths_for_shot, load_cfg
+    from pipeline.prompt_engine import load_cfg, ref_paths_for_shot
 
     cfg = load_cfg()
-    base = ROOT / "assets" / "images" / "场景" / "打标室" / "base.png"
 
     tasks = []
     for shot in ep["镜头"]:

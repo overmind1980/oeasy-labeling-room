@@ -1,7 +1,9 @@
 # ============================================================
 # 场景配置 · 打标室主场景
 #
-# 实际场景图：assets/images/场景/打标室/base.png
+# 实际场景图：assets/images/场景/打标室/base.*
+# ⚠️ 扩展名不写死：base.png / base.jpg / base.jpeg 都认
+#    （harness 用 prompt_engine.find_ref() 自动探测）
 # 参考视角：从五个角色背后往投影幕方向拍（背镜头构图）
 #
 # ⚠️ 座位的空间规则（凳子数量/朝向/间距）以 config/镜头规则.yaml
@@ -12,8 +14,10 @@
 名称: 打标室主场景
 
 # --- 场景参考图 ---
+# ⚠️ 文件名只约定 stem = "base"，扩展名不写死（.png/.jpg/.jpeg 都认）。
+#    harness 用 prompt_engine.find_ref() 自动探测。
 参考图:
-  文件: assets/images/场景/打标室/base.png
+  文件: assets/images/场景/打标室/base.*
   视角: "从五个角色背后往投影幕方向拍"
   画风标签: [3d-render, soft, warm-lighting, cozy, indoor, wooden-floor, beige-wall]
 
