@@ -77,6 +77,41 @@ DOUBO_CANDIDATES = [
     "zh_female_xiaohe_jupiter_bigtts",      # 小何（甜美活泼）
 ]
 
+# ----------------------------------------------------------------
+# ⭐ 方言音色（川渝话 / 东北话 / 西安话 …）
+#
+# ============ 为什么单独列一组 ============
+#
+# 2026-12-18 实测踩坑：
+#   有人以为「川渝词版」= 川渝话配音，其实在 edge-tts 上是做不到的。
+#   edge-tts 的中文方言只有【东北话】和【陕西话】两个，没有四川话。
+#   用普通音色念「巴适得板」只是念四川**词**，发音仍是普通话 → 听着很怪。
+#
+#   真正有川渝话音色的只有火山豆包（官方文档「方言」段）：
+#     重庆小伙   BV019_streaming
+#     四川甜妹儿 BV221_streaming
+#     重庆幺妹儿 BV423_streaming
+#     方言灿灿   BV704_streaming  ← 配合 language=zh_chengdu
+#
+#   另有「方言灿灿」可以用 language 参数切方言：
+#     cn / zh_dongbei / zh_yueyu / zh_shanghai /
+#     zh_xian / zh_chengdu / zh_taipu / zh_guangxi
+#
+#   ⚠️ 小模型音色用 /api/v3/tts/create 也支持 language 参数。
+# ----------------------------------------------------------------
+DIALECT_VOICES = {
+    "重庆小伙":   {"voice_type": "BV019_streaming", "language": ""},
+    "四川甜妹儿": {"voice_type": "BV221_streaming", "language": ""},
+    "重庆幺妹儿": {"voice_type": "BV423_streaming", "language": ""},
+    "方言灿灿_成都": {"voice_type": "BV704_streaming", "language": "zh_chengdu"},
+    "方言灿灿_东北": {"voice_type": "BV704_streaming", "language": "zh_dongbei"},
+    "方言灿灿_西安": {"voice_type": "BV704_streaming", "language": "zh_xian"},
+    "方言灿灿_粤语": {"voice_type": "BV704_streaming", "language": "zh_yueyu"},
+    "东北老铁":   {"voice_type": "BV021_streaming", "language": ""},
+    "西安佟掌柜": {"voice_type": "BV210_streaming", "language": ""},
+    "台普甜妹":   {"voice_type": "BV025_streaming", "language": ""},
+}
+
 
 def load_keys() -> dict:
     """
@@ -121,9 +156,15 @@ def _post(payload: dict, api_key: str, resource_id: str) -> dict:
 
 
 def synthesize(text: str, voice_type: str, out_path: Path,
-               speed: float = 1.0, volume: float = 1.0, pitch: float = 1.0):
+               speed: float = 1.0, volume: float = 1.0, pitch: float = 1.0,
+               language: str = ""):
     """
     用火山豆包语音合成，返回 wav 路径。
+
+    language: 方言参数。留空 = 该音色自己的默认方言。
+              方言灿灿（BV704_streaming）传 zh_chengdu 就是成都话。
+              官方可选值：cn / zh_dongbei / zh_yueyu / zh_shanghai /
+                          zh_xian / zh_chengdu / zh_taipu / zh_guangxi
 
     ⚠️ 失败会抛异常（由调用方决定是回落还是报错）。
     """
@@ -131,19 +172,23 @@ def synthesize(text: str, voice_type: str, out_path: Path,
     if not keys["api_key"]:
         raise RuntimeError("没配置火山语音凭据（VOLC_TTS_API_KEY）")
 
+    req_params = {
+        "speaker": voice_type,
+        "audio_params": {
+            "format": "mp3",
+            "sample_rate": 24000,
+            "speech_rate": int(speed * 100),
+            "loudness_rate": int(volume * 100),
+            "pitch_rate": int(pitch * 100),
+        },
+    }
+    if language:
+        req_params["language"] = language
+
     payload = {
         "user": {"uid": "dabiaoshi_harness"},
         "content": text,
-        "req_params": {
-            "speaker": voice_type,
-            "audio_params": {
-                "format": "mp3",
-                "sample_rate": 24000,
-                "speech_rate": int(speed * 100),
-                "loudness_rate": int(volume * 100),
-                "pitch_rate": int(pitch * 100),
-            },
-        },
+        "req_params": req_params,
     }
 
     resp = _post(payload, keys["api_key"], keys["resource_id"])
@@ -193,13 +238,32 @@ def check() -> int:
         except Exception as e:
             print(f"   ❌ {vt}\n      {e}")
     print(f"\n{ok}/{len(DOUBO_CANDIDATES)} 个音色可通")
-    if ok == 0:
+
+    # 方言音色单独试一遍（川渝话是本项目最需要的）
+    print("\n方言音色（川渝话等）…")
+    dok = 0
+    for name, spec in DIALECT_VOICES.items():
+        try:
+            p = ROOT / ".volc_check.mp3"
+            synthesize("巴适得板，这个大观园安逸得很哦！",
+                       spec["voice_type"], p, language=spec["language"])
+            size = p.stat().st_size
+            p.unlink(missing_ok=True)
+            print(f"   ✅ {name}  {spec['voice_type']}"
+                  f"{' / ' + spec['language'] if spec['language'] else ''}"
+                  f"  ({size} bytes)")
+            dok += 1
+        except Exception as e:
+            print(f"   ❌ {name}\n      {e}")
+    print(f"{dok}/{len(DIALECT_VOICES)} 个方言音色可通")
+
+    if ok == 0 and dok == 0:
         print("\n常见原因：")
         print("  · 控制台开通的是「小模型音色」，代码用的是「大模型音色」接口")
         print("  · API Key 类型选错（推理 key ≠ 语音合成 key）")
         print("  · Resource ID 没选「语音合成」那个")
         print("  · 账号未完成实名认证 / 未开通对应产品")
-    return 0 if ok else 1
+    return 0 if (ok or dok) else 1
 
 
 if __name__ == "__main__":

@@ -197,6 +197,27 @@
       - {名称: 甜美桃子, voice_type: zh_female_tianmeitaozi_mars_bigtts}
       - {名称: 爽快感丝, voice_type: zh_female_shuangkuai_uranus_bigtts}
       - {名称: 小何, voice_type: zh_female_xiaohe_jupiter_bigtts}
+    # ⭐ 方言音色（这里才有真川渝话）
+    #
+    # ⚠️ edge-tts 的中文方言只有东北话和陕西话，【没有四川话】。
+    #    用普通话音色念「巴适得板」= 念四川词、念的仍是普通话发音，
+    #    所以听着不像四川话——这是引擎能力上限，不是词写得不对。
+    #
+    # 官方文档「方言」段的川渝话音色：
+    方言音色:
+      - {名称: 重庆小伙, voice_type: BV019_streaming, 方言: ""}
+      - {名称: 四川甜妹儿, voice_type: BV221_streaming, 方言: ""}
+      - {名称: 重庆幺妹儿, voice_type: BV423_streaming, 方言: ""}
+      - {名称: 方言灿灿_成都, voice_type: BV704_streaming, 方言: zh_chengdu}
+      - {名称: 方言灿灿_东北, voice_type: BV704_streaming, 方言: zh_dongbei}
+      - {名称: 方言灿灿_西安, voice_type: BV704_streaming, 方言: zh_xian}
+      - {名称: 方言灿灿_粤语, voice_type: BV704_streaming, 方言: zh_yueyu}
+      - {名称: 东北老铁, voice_type: BV021_streaming, 方言: ""}
+      - {名称: 西安佟掌柜, voice_type: BV210_streaming, 方言: ""}
+      - {名称: 台普甜妹, voice_type: BV025_streaming, 方言: ""}
+    方言取值: "cn / zh_dongbei / zh_yueyu / zh_shanghai / zh_xian / zh_chengdu / zh_taipu / zh_guangxi"
+    角色用法: "角色 YAML 的 配音.提供方参数 里写 {音色类型: BV221_streaming} 或 {音色类型: BV704_streaming, 方言: zh_chengdu}"
+    试听台: "python3 pipeline/dialect_audition.py --list / python3 pipeline/dialect_audition.py"
     自检命令: "python3 pipeline/voice_volcengine.py --check"
 
   # 实测可用中文音色（共 14 个，含方言/粤语/台湾国语）

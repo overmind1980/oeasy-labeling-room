@@ -291,6 +291,9 @@ def _volcengine(text: str, v: dict, out_wav: Path):
         speed=float(extra.get("速度", 1.0)),
         volume=float(extra.get("音量", 1.0)),
         pitch=float(extra.get("音调档位", 1.0)),
+        # 方言：方言灿灿 BV704_streaming 传 zh_chengdu 就是成都话。
+        # 角色 YAML 里写「提供方参数.方言: zh_chengdu」即可。
+        language=extra.get("方言", ""),
     )
 
 

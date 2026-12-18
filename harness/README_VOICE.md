@@ -413,6 +413,87 @@ python3 pipeline/tts_generator.py --episode episodes_output/{题目} --topic {�
 | `zh-CN-liaoning-XiaobeiNeural` | 女 | 东北话·幽默 |
 | `zh-CN-shaanxi-XiaoniNeural` | 女 | 陕西话·明亮 |
 
+> ⚠️ **edge-tts 没有四川话/川渝话**。
+> 用普通音色念「巴适得板」= 念四川**词**、念的仍是普通话**发音**，
+> 所以听感上「不像四川话」——这是引擎能力上限，不是词写得不对。
+> 真川渝话只有火山豆包有，见「六·补」。
+
+---
+
+## 六·补、方言音色对照表（谁有川渝话）
+
+> 2026-12-18 踩坑澄清。
+> 之前做了一批「川渝词版」试听，听着不像四川话。根因有两个：
+> 1. 那批文件**全部是 edge-tts 生成的**（采样率 24000Hz 单声道 = edge-tts 特征；
+>    MiniMax 默认 32000Hz，而且当时 MiniMax 凭据根本没配）。
+> 2. edge-tts 的中文方言**只有东北话和陕西话**，压根没有四川话。
+
+### 各引擎的方言能力
+
+| 引擎 | 东北话 | 陕西话 | 川渝话 | 粤语 | 需要 Key |
+|---|---|---|---|---|---|
+| **edge-tts** | ✅ | ✅ | ❌ | ✅ | 否 |
+| **MiniMax** | ❌ | ❌ | ❌ | ✅（`Chinese,Yue`） | 是 |
+| **火山豆包** | ✅ | ✅ | ✅ | ✅ | 是 |
+
+> MiniMax 的 `language_boost` 只支持 `Chinese` 和 `Chinese,Yue`，
+> **没有四川话**（官方文档 language_boost 取值表）。
+
+### 火山豆包的川渝话音色（官方「方言」段）
+
+| 音色名称 | voice_type | language |
+|---|---|---|
+| 重庆小伙 | `BV019_streaming` | — |
+| 四川甜妹儿 | `BV221_streaming` | — |
+| 重庆幺妹儿 | `BV423_streaming` | — |
+| 方言灿灿（成都） | `BV704_streaming` | `zh_chengdu` |
+
+`BV704_streaming`（方言灿灿）可以切 8 种方言：
+`cn` / `zh_dongbei` / `zh_yueyu` / `zh_shanghai` / `zh_xian` /
+`zh_chengdu` / `zh_taipu` / `zh_guangxi`
+
+其他方言音色：东北老铁 `BV021_streaming`、西安佟掌柜 `BV210_streaming`、
+沪上阿姐 `BV217_streaming`、广东女仔 `BV424_streaming`、甜美台妹 `BV025_streaming`。
+
+### 试听台
+
+```bash
+# 看有哪些方言可用（不需要 key）
+python3 pipeline/dialect_audition.py --list
+
+# 生成试听（默认台词就是「巴适得板，这个大观园安逸得很哦！」）
+python3 pipeline/dialect_audition.py
+
+# 配了火山凭据后，就能听到真川渝话
+export VOLC_TTS_API_KEY=xxx
+export VOLC_TTS_RESOURCE_ID=xxx
+python3 pipeline/voice_volcengine.py --check    # 先自检
+python3 pipeline/dialect_audition.py
+```
+
+输出在 `配音试听/方言对比/`。
+
+### 角色 YAML 里怎么写方言
+
+```yaml
+说话:
+  川渝味:
+    常用词:
+      巴适: "好、舒服"
+      安逸: "舒服"
+      巴适得板: "好得很"
+    句式:
+      - "这个XX安逸得很哦"
+```
+
+`episode_builder.py` 会把这段自动识别成「川渝口音」并写进台词本。
+用 edge-tts 时这只是**词汇替换**（发音仍是普通话）；
+用火山 provider 时才会真正带上川渝腔。
+
+---
+
+## 七、edge-tts 其余音色（粤语 / 台湾国语）
+
 ### 粤语（3 个）
 | 音色 | 性别 | 特点 |
 |---|---|---|
@@ -429,7 +510,7 @@ python3 pipeline/tts_generator.py --episode episodes_output/{题目} --topic {�
 
 ---
 
-## 七、故障排查
+## 八、故障排查
 
 | 症状 | 原因 | 处理 |
 |---|---|---|
