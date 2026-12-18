@@ -283,6 +283,7 @@ def main():
         cfg = load_voice_cfg(role)
 
         # ---- 情绪叠加到配音参数 ----
+        # 优先用情绪本（episode_builder 已写入：显式指定或自动推断的结果）
         emo_name = emo_map.get(shot) or default_emotion(role)
         cfg = apply_emotion(cfg, emo_name)
 

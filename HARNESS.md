@@ -40,7 +40,7 @@
 | **编排与推理** | MiniMax-M3.1-Flash（TraeCode Agent） | 写集配置、调图像/视频工具 | ❌ 不用 |
 | **图像生成** | Trae 内置 `GenerateImage` | 文生图，3D 软萌卡通 | ❌ 不用 |
 | **视频生成** | Trae 内置 `GenerateVideo` | 首帧转视频（image-to-video） | ❌ 不用 |
-| **语音合成** | edge-tts（微软 Edge 在线 TTS） | 免费 TTS，14 个中文音色 | ❌ 不用 |
+| **语音合成** | edge-tts（微软 Edge 在线 TTS） | 免费 TTS，14 个中文音色；支持情绪韵律 | ❌ 不用 |
 | **最终合成** | 剪映专业版（主）+ ffmpeg（兜底） | 时间线工程 + 一键出片 | ❌ 不用 |
 | **字幕** | 剪映文本轨 | 角色名 + 专属字体 + 应援色 | ❌ 不用 |
 
@@ -180,6 +180,7 @@ python3 pipeline/episode_builder.py --topic 西游记
 │   ├── episode_builder.py            ← ⭐ 一个 YAML → 整集产物
 │   ├── roles.py                      ← 角色索引（标识 → 角色配置）
 │   ├── tts_generator.py              ← 配音（多提供方 + 情绪，硬约束）
+│   ├── emotion_infer.py              ← ⭐ 情绪推断（台词 + 人物性格 + 镜头节奏）
 │   ├── voice_providers.py            ← ⭐ 配音提供方插件表（edge-tts/minimax/volcengine）
 │   ├── voice_audition.py             ← 🎧 生成候选音色样音（换音色前先听）
 │   ├── voice_volcengine.py           ← 火山豆包语音（可选增强）+ --check 自检

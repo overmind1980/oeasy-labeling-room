@@ -31,6 +31,7 @@ sys.path.insert(0, str(ROOT))
 from pipeline.roles import (  # noqa: E402
     default_emotion, emotion_cfg, load_roles, subtitle_style, support_color, voice_cfg,
 )
+from pipeline.emotion_infer import emotion_for_shot  # noqa: E402
 
 EPISODES_DIR = ROOT / "config" / "剧集"
 OUTPUT_ROOT = ROOT / "episodes_output"
@@ -203,7 +204,7 @@ def build_script_md(ep: dict, cfg: dict, topic: str) -> str:
             sp = shot["说话人"]
             sub = subtitle_style(sp)
             vf = voice_cfg(sp)
-            emo_name = shot.get("情绪") or default_emotion(sp)
+            emo_name, emo_reason = emotion_for_shot(shot)
             emo = emotion_cfg(emo_name)
             who = ROLE_CN.get(sp, sp)
             if shot.get("说话人说明"):
@@ -217,6 +218,7 @@ def build_script_md(ep: dict, cfg: dict, topic: str) -> str:
                          f"语速 {vf.get('语速', '')}，音调 {vf.get('音调', '')}）")
             lines.append(f"- **情绪**：{emo_name}（{emo.get('说明', '')}）——"
                          f"表情：{emo.get('表情', '')}")
+            lines.append(f"  （{emo_reason}）")
             lines.append("")
         else:
             lines.append("（无台词，纯画面）")
@@ -253,6 +255,10 @@ def build_emotion_txt(ep: dict) -> str:
     为什么单独一个文件而不是塞进台词本：
     台词本是「逐字原文」，字幕/配音/审核都靠它对齐，动不得；
     情绪是「怎么念」，独立成表，TTS 按它调参。
+
+    情绪来源（优先级）：
+      1. 集 YAML 显式写的「情绪」——人说了算
+      2. 自动推断（台词 + 角色性格 + 镜头节奏）——见 pipeline/emotion_infer.py
     """
     out = [
         "# ============================================================",
@@ -265,7 +271,7 @@ def build_emotion_txt(ep: dict) -> str:
         role = shot.get("说话人")
         if not role:
             continue
-        emo = shot.get("情绪") or default_emotion(role)
+        emo, _ = emotion_for_shot(shot)
         out.append(f"镜头{shot['序号']} | {role} | {emo}")
     out.append("")
     return "\n".join(out)
@@ -404,7 +410,7 @@ def build_voice_tasks(ep: dict) -> str:
         c = support_color(code) or {}
         sub = subtitle_style(code)
         vf = voice_cfg(code)
-        emo_name = shot.get("情绪") or default_emotion(code)
+        emo_name, emo_reason = emotion_for_shot(shot)
         emo = emotion_cfg(emo_name)
         tasks.append({
             "镜头": shot["序号"],
@@ -416,6 +422,8 @@ def build_voice_tasks(ep: dict) -> str:
             "语速": vf.get("语速", ""),
             "音调": vf.get("音调", ""),
             "情绪": emo_name,
+            "情绪来源": "集配置显式指定" if shot.get("情绪") else "自动推断",
+            "情绪依据": emo_reason,
             "情绪说明": emo.get("说明", ""),
             "情绪表情": emo.get("表情", ""),
             "台词": shot.get("台词", ""),

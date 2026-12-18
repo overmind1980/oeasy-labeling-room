@@ -159,9 +159,18 @@ episodes_output/红楼梦/
 镜头6 | MiniMax  | 兴奋
 ```
 
-情绪名见 `config/情绪.yaml`（15 种），写在集 YAML 镜头的「情绪」字段；
-不写就用角色 YAML 的 `说话.默认情绪`。edge-tts 下情绪体现为语速/音调/音量偏移，
-MiniMax 下是真 emotion 参数。同一份情绪还会写进首尾帧 prompt，让画面表情跟声音对上。
+情绪**不是写死的**：集 YAML 里的「情绪」字段只是可选的显式覆盖，
+不写就由 `pipeline/emotion_infer.py` 按「台词信号词 + 人物性格 + 镜头节奏」自动推断。
+所以同一句台词，智谱会念成「沉思」（他在权衡）、豆包念成「心疼」（她在共情）。
+
+预览推断结果：
+
+```bash
+python3 pipeline/emotion_infer.py --topic 红楼梦
+```
+
+edge-tts 下情绪体现为语速/音调/音量偏移，MiniMax 下是真 emotion 参数。
+同一份情绪还会写进首尾帧 prompt，让画面表情跟声音对上。
 详见 [harness/README_VOICE.md](harness/README_VOICE.md) 第二·补节。
 
 **角色标识**（= 中文名）：`深度求索` / `月之暗面` / `豆包` / `智谱清言` / `MiniMax` / `无`

@@ -47,6 +47,7 @@ sys.path.insert(0, str(ROOT))
 from pipeline.roles import (  # noqa: E402
     default_emotion, emotion_cfg, load_roles, subtitle_style, support_color, voice_cfg,
 )
+from pipeline.emotion_infer import emotion_for_shot  # noqa: E402
 
 
 def load_cfg() -> dict:
@@ -733,7 +734,7 @@ def diff_block(cfg: dict, shot: dict, frame: str, lines_map: dict, topic: str = 
     # 情绪表情：让画面表情跟配音情绪对上（声音和脸不能各说各话）
     sp = shot.get("说话人")
     if sp:
-        emo_name = shot.get("情绪") or default_emotion(sp)
+        emo_name, _ = emotion_for_shot(shot)
         emo = emotion_cfg(emo_name)
         out.append(f"情绪表情：{emo_name}——{emo.get('表情', '')}")
 
@@ -843,7 +844,7 @@ def video_prompt(cfg: dict, shot: dict, topic: str, cam: dict = None) -> str:
     # 情绪表情：视频里角色的表情跟着情绪走（声音有情绪，脸也得有）
     sp = shot.get("说话人")
     if sp:
-        emo_name = shot.get("情绪") or default_emotion(sp)
+        emo_name, _ = emotion_for_shot(shot)
         emo = emotion_cfg(emo_name)
         out.append(f"情绪表情：{emo.get('表情', '')}")
     out.append("")
@@ -892,7 +893,7 @@ def dialogue_txt(shot: dict, line: str) -> str:
     else:
         mode = "角色本人开口说话（嘴巴要动）"
     name = sub.get("名字") or sp
-    emo_name = shot.get("情绪") or default_emotion(sp)
+    emo_name, _ = emotion_for_shot(shot)
     emo = emotion_cfg(emo_name)
     lines = [
         head,
