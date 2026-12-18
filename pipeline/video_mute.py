@@ -24,6 +24,7 @@
 # ============================================================
 
 import argparse
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -96,30 +97,77 @@ def pad_to_audio(video: Path, audio: Path) -> bool:
             tmp.unlink()
 
 
+def collect_latest(shot_dir: Path) -> Path | None:
+    """
+    找出这个镜头【最新生成】的视频文件。
+
+    ⚠️ 2026-12-18 踩坑：GenerateVideo 在目标文件已存在时，
+    不会覆盖，而是另存成「镜头视频_1.mp4」。
+    所以重生成后目录里会同时有旧的「镜头视频.mp4」和新的「镜头视频_1.mp4」——
+    如果直接处理「镜头视频.mp4」，等于在处理上一版的旧视频。
+
+    规则：按修改时间挑最新的那个 mp4 作为「本镜当前版本」。
+    """
+    cands = [p for p in shot_dir.glob("镜头视频*.mp4")
+             if p.is_file() and p.stat().st_size > 0]
+    if not cands:
+        return None
+    return max(cands, key=lambda p: p.stat().st_mtime)
+
+
+def promote(shot_dir: Path) -> tuple[Path | None, bool]:
+    """
+    把最新生成的视频归位到「镜头视频.mp4」。
+
+    返回 (最终路径, 是否发生了归位/替换)。
+    """
+    latest = collect_latest(shot_dir)
+    if latest is None:
+        return None, False
+    target = shot_dir / "镜头视频.mp4"
+    if latest == target:
+        return target, False
+    # 有更新的版本 → 顶替掉旧的
+    shutil.move(str(latest), str(target))
+    # 清理可能残留的其他编号副本（_1/_2…），避免下次误判
+    for p in shot_dir.glob("镜头视频_*.mp4"):
+        if p.is_file():
+            p.unlink()
+    return target, True
+
+
 def mute_episode(episode_dir: str) -> int:
     ep = Path(episode_dir).resolve()
     if not ep.exists():
         print(f"❌ 目录不存在：{ep}")
         return 1
-    fixed, silent, padded, missing = [], [], [], []
+    fixed, silent, padded, missing, promoted = [], [], [], [], []
     for shot_dir in sorted(ep.iterdir()):
         if not shot_dir.is_dir():
             continue
-        vid = shot_dir / "镜头视频.mp4"
-        if not vid.exists():
+        vid, did_promote = promote(shot_dir)
+        if vid is None:
+            missing.append(shot_dir.name)
             continue
+        if did_promote:
+            promoted.append(shot_dir.name)
         if mute(vid):
             fixed.append(shot_dir.name)
         else:
             silent.append(shot_dir.name)
         if pad_to_audio(vid, shot_dir / "配音.wav"):
             padded.append(shot_dir.name)
+    if promoted:
+        print(f"✓ 已归位最新视频（GenerateVideo 不覆盖旧文件，会另存 _1）："
+              f"{', '.join(promoted)}")
     if fixed:
         print(f"✓ 已去掉音轨：{', '.join(fixed)}")
     if silent:
         print(f"· 本来就没有音轨：{', '.join(silent)}")
     if padded:
         print(f"✓ 已补齐时长（末帧定格）：{', '.join(padded)}")
+    if missing:
+        print(f"⚠️ 没有视频文件：{', '.join(missing)}")
     if not fixed and not silent:
         print("没有找到 镜头视频.mp4")
     print(f"\n成片的声音只来自各镜头 配音.wav（剪映音频轨 / ffmpeg 兜底都读它）")
