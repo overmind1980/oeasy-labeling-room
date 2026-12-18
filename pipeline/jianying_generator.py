@@ -120,6 +120,27 @@ def load_shots(ep: Path, lines_text: str, durations: dict) -> list:
         # 全是台词镜头：把余量加给最后一个镜头（留收尾停顿）
         spoken[-1]["duration"] = round(spoken[-1]["duration"] + rest, 2)
 
+    # ============ 无台词镜头的「呼吸时长」 ============
+    # 2026-12-18 加：开场/结尾是背镜头大全景，靠「群像呼吸 + 各自小动作」
+    # 撑起生命感——1 秒根本来不及看，人只会觉得是闪了一下。
+    #
+    # ⚠️ 关键取舍：呼吸时长【绝不从台词里匀】。
+    #    台词镜头压到比配音短 = 最后一句被切掉，观众听到的句子是断的——
+    #    这比开场短一秒严重得多。
+    #    所以：不够就【加长成片】，成片可以略超目标时长。
+    MIN_BREATH = float(ep_cfg.get("基本信息", {}).get("呼吸时长", 2.5))
+
+    if silent:
+        for x in silent:
+            if x["duration"] < MIN_BREATH:
+                x["duration"] = MIN_BREATH
+        grew = sum(x["duration"] for x in silent) - sum(
+            max(1.0, rest / len(silent)) for x in silent
+        )
+        if grew > 0.01:
+            print(f"  · 无台词镜头呼吸时长提到 {MIN_BREATH}s："
+                  f"成片加长 {grew:.2f}s（台词一帧不裁）")
+
     return raw
 
 

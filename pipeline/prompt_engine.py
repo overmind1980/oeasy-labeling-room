@@ -655,6 +655,24 @@ def common_block(cfg: dict, shot: dict, topic: str, cam: dict = None) -> str:
                 "虽然只拍背影，但每个人的本体配色必须和正脸镜头完全一致，"
                 "不许在这个镜头里换颜色（比如黑框眼镜不能变成银框、深蓝鲸鱼不能变成浅蓝）：",
             ] + lock_lines + [""]
+
+        # ---- 群像小动作：集体呼吸（同频）+ 每人一个招牌动作 ----
+        g = cfg.get("群像小动作") or {}
+        if g:
+            rhythm = g.get("集体节奏")
+            if rhythm:
+                out += ["[群像呼吸]", rhythm, ""]
+            pose_lines = []
+            for s in seats:
+                c = s["角色"]
+                act = g.get(c)
+                if act:
+                    pose_lines.append(f"· {c}：{act}")
+            if pose_lines:
+                out += [
+                    "[各自小动作]",
+                    "每个人做一件符合自己人设的小事，动作幅度都要小、都要能坐着做、彼此不打架：",
+                ] + pose_lines + [""]
     else:
         seat = seat_idx[shot["说话人"]]
         standing = bool(shot.get("站姿"))
@@ -841,6 +859,16 @@ def video_prompt(cfg: dict, shot: dict, topic: str, cam: dict = None) -> str:
     eff = shot.get("特效_尾帧")
     if eff and eff != "无":
         out.append(f"特效：{eff}")
+    # 群像呼吸：开场/结尾的背镜头，让五个人一起有生命感地轻轻起伏
+    if shot.get("拍摄方向", "正面") == "背镜头":
+        g = cfg.get("群像小动作") or {}
+        rhythm = g.get("集体节奏")
+        if rhythm:
+            out.append(f"群像呼吸：{rhythm}")
+            acts = [f"{c} {g[c]}" for c in g
+                    if c not in ("集体节奏", "备用池") and g.get(c)]
+            if acts:
+                out.append("各自小动作（都要小、都能坐着做、彼此不打架）：" + "；".join(acts))
     # 情绪表情：视频里角色的表情跟着情绪走（声音有情绪，脸也得有）
     sp = shot.get("说话人")
     if sp:

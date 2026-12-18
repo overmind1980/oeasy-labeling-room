@@ -273,6 +273,36 @@ def pick_shot(rng, seq, rhythm, speaker, cam, move, cfg_cam, shoot_cfg,
     return shot
 
 
+def group_gestures(shoot_cfg: dict, rng: random.Random) -> dict:
+    """
+    群像小动作抽签——开场/结尾的「呼吸感」。
+
+    两条同时成立：
+      1. 集体节奏：五人同频的呼吸起伏（统一整体）
+      2. 个人招牌动作：每人一件符合人设的小事（各具特色）
+
+    备用池按角色抽，每集换一套，避免每集开场结尾都一样。
+    """
+    g = shoot_cfg.get("群像小动作") or {}
+    out = {}
+    if not g:
+        return out
+    out["集体节奏"] = g.get("集体节奏", "")
+    pool_all = g.get("备用池") or {}
+    for cid, main_act in g.items():
+        if cid in ("集体节奏", "备用池"):
+            continue
+        pool = pool_all.get(cid) or []
+        if pool:
+            # 一半概率用固定招牌动作，一半概率抽备用池里的
+            act = main_act if rng.random() < 0.5 else rng.choice(pool)
+        else:
+            act = main_act
+        if act:
+            out[cid] = act
+    return out
+
+
 def build_skeleton(topic: str, seed: int, n_shots: int) -> dict:
     cam_cfg = load_yaml(CAMERA_CFG)
     shoot_cfg = load_yaml(SHOTS_CFG)
@@ -404,7 +434,10 @@ def build_skeleton(topic: str, seed: int, n_shots: int) -> dict:
             "动作/特效/表情从说话人角色 YAML 的池子里抽",
             "单人_特写可连续，但运镜/挂接方向/邻座反应要变化",
             "发言顺序由随机种子抽签，不按座次轮流；换 seed 就换顺序",
+            "开场/结尾的群像小动作：集体呼吸同频 + 每人一个招牌动作（备用池抽签，每集不重样）",
         ],
+        # ── 群像小动作：开场/结尾的呼吸感 ──
+        "群像小动作": group_gestures(shoot_cfg, rng),
         # ── 讨论线索：一集是一个多角度但统一的整体 ──
         "讨论线索": {
             "主线": (
