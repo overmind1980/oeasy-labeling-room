@@ -144,7 +144,14 @@
 │       ├── 红楼梦.yaml
 │       └── _模板.yaml
 ├── pipeline/                ← 流水线脚本
-│   ├── episode_builder.py   ← 一个 YAML → 整集产物
+│   ├── episode_builder.py   ← 一个 YAML → 整集产物（总调用）
+│   ├── builders/            ← ⭐ 构建子程序（各自可单独跑）
+│   │   ├── script.py        ←   → 剧本/{题目}剧本.md
+│   │   ├── lines.py         ←   → 剧本/台词本.txt + 情绪本.txt
+│   │   ├── voice_tasks.py   ←   → 剧本/语音生成任务清单.yaml
+│   │   ├── image_tasks.py   ←   → 剧本/图像生成任务清单.yaml
+│   │   ├── video_tasks.py   ←   → 剧本/视频生成任务清单.yaml
+│   │   └── storyboard.py    ←   → 分镜头脚本.md
 │   ├── tts_generator.py     ← 配音（edge-tts）
 │   ├── prompt_engine.py     ← 首尾帧 prompt
 │   ├── jianying_generator.py← 剪映 12 原生草稿（draft_info.json）

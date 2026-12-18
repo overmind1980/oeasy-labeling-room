@@ -249,6 +249,113 @@ def synthesize_one(text: str, role: str, out_wav: Path) -> float:
     return probe_duration(out_wav)
 
 
+def generate_all(episode_dir: str, topic: str, emit=None, only_folder: str = None):
+    """
+    生成全部配音，每生成一条 emit 一条事件。
+
+    事件流：
+      {"type": "start", "topic": "红楼梦", "total": 7}
+      {"type": "voice_start", "seq": 1, "total": 7, "shot": "镜头1", "folder": "001_...",
+       "role": "深度求索", "emotion": "平静", "音色": "晓晓 · 女 · 青年 · 温柔"}
+      {"type": "voice_done", "seq": 1, "shot": "镜头1", "file": "001_.../配音.wav",
+       "duration": 3.8, "provider": "edge-tts", "dt_ms": 1234, "skipped": false, "error": null}
+      {"type": "done", "total": 7, "ok": 6, "total_duration": 28.3,
+       "files": ["001_.../配音.wav", ...]}
+    """
+    import time as _time
+    ep = Path(episode_dir)
+    lines_path = ep / "剧本" / "台词本.txt"
+    if not lines_path.exists():
+        raise SystemExit(f"❌ 找不到台词本：{lines_path}")
+
+    shots = parse_lines(lines_path)
+    emo_map = parse_emotions(ep / "剧本" / "情绪本.txt")
+    folder_map = load_shot_folders(topic)
+
+    results = []
+    n_total = len(shots)
+    if emit:
+        emit({"type": "start", "topic": topic, "total": n_total})
+
+    seq = 0
+    for s in shots:
+        seq += 1
+        shot, role, text = s["shot"], s["role"], s["text"]
+        folder = resolve_folder(shot, folder_map)
+
+        # 只跑某个镜头（调试用）
+        if only_folder and folder != only_folder:
+            continue
+
+        shot_dir = ep / folder
+        shot_dir.mkdir(parents=True, exist_ok=True)
+
+        # 无台词镜头跳过
+        if not role:
+            if emit:
+                emit({"type": "voice_start", "seq": seq, "total": n_total,
+                      "shot": shot, "folder": folder, "role": "", "skipped": True})
+                emit({"type": "voice_done", "seq": seq, "shot": shot, "folder": folder,
+                      "skipped": True})
+            results.append({"shot": shot, "folder": folder, "role": "",
+                            "text": text, "skipped": True, "duration": 0})
+            continue
+
+        cfg = load_voice_cfg(role)
+        emo_name = emo_map.get(shot) or default_emotion(role)
+        cfg = apply_emotion(cfg, emo_name)
+        wav = shot_dir / "配音.wav"
+
+        if emit:
+            emit({
+                "type": "voice_start",
+                "seq": seq, "total": n_total,
+                "shot": shot, "folder": folder, "role": role,
+                "emotion": emo_name,
+                "音色": f"{cfg['音色名称']} · {cfg['性别']} · {cfg['年龄段']}",
+                "语速": cfg['语速'], "音调": cfg['音调'],
+                "台词预览": text[:24] + ("…" if len(text) > 24 else ""),
+            })
+
+        t0 = _time.monotonic()
+        try:
+            provider, _ = synthesize_with_provider(text, cfg, wav)
+            dur = probe_duration(wav)
+            dt_ms = int((_time.monotonic() - t0) * 1000)
+            if emit:
+                emit({"type": "voice_done", "seq": seq, "shot": shot,
+                      "folder": folder, "file": f"{folder}/配音.wav",
+                      "duration": dur, "provider": provider,
+                      "dt_ms": dt_ms, "skipped": False, "error": None})
+            results.append({
+                "shot": shot, "folder": folder, "role": role, "text": text,
+                "音色": cfg["音色"], "语速": cfg["语速"], "音调": cfg["音调"],
+                "情绪": emo_name, "提供方": provider,
+                "file": f"{folder}/配音.wav", "duration": dur,
+            })
+        except Exception as e:
+            dt_ms = int((_time.monotonic() - t0) * 1000)
+            if emit:
+                emit({"type": "voice_done", "seq": seq, "shot": shot,
+                      "folder": folder, "skipped": False, "error": str(e),
+                      "dt_ms": dt_ms})
+            results.append({"shot": shot, "folder": folder, "role": role,
+                            "text": text, "error": str(e), "duration": 0})
+
+    # 写时长清单
+    out_json = ep / "剧本" / "配音时长.json"
+    out_json.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    ok = sum(1 for r in results if r.get("duration", 0) > 0)
+    total_dur = sum(r.get("duration", 0) for r in results)
+    if emit:
+        files = [f"{r['folder']}/配音.wav" for r in results if r.get("duration", 0) > 0]
+        emit({"type": "done", "total": n_total, "ok": ok,
+              "total_duration": round(total_dur, 2), "files": files})
+
+    return results
+
+
 def main():
     ep = Path(sys.argv[sys.argv.index("--episode") + 1]) if "--episode" in sys.argv \
         else ROOT / "episodes_output" / "红楼梦"

@@ -189,15 +189,37 @@ def ref_paths_for_shot(cfg: dict, shot: dict, episode_dir: Path | None = None,
     """
     算出这个镜头该传哪些参考图（返回存在的路径列表）。
 
-    is_tail=True 时用【本镜首帧】当第一参考图。
+    ============ 首帧 ============
+    房间参考图 + 本镜入画角色的立绘。
+    角色立绘必须传：它是角色本体造型的唯一权威来源。
+
+    ============ 尾帧（2026-12-18 实测修正）============
+    【只传本镜首帧】，最多再带一张房间参考图，【绝不传角色立绘】。
+
+    为什么尾帧不能传角色立绘：
+      实测 001 尾帧，智谱清言的脑子被画成【银色金属球】——
+      因为角色立绘 base.png 里它的头本来就是银色的，
+      尾帧一旦把它当参考，模型就照抄银色，把首帧里正确的米白圆脸覆盖掉。
+      （首帧的「参考图纠偏」段能纠偏，但尾帧的纠偏段反而会变成
+        「参考图里是银色」这句反向诱导，害处大于好处。）
+
+    为什么尾帧以首帧为唯一权威：
+      尾帧的任务只有三个变化——嘴部开合、道具状态、特效强度。
+      其余全部锁死。首帧已经把构图/造型/凳子颜色全定好了，
+      直接以首帧为图生图的基准，是唯一能保证「只变该变的」的做法。
     """
     out = []
 
-    # 1) 尾帧 → 本镜首帧（最强的锚）
-    if is_tail and episode_dir:
-        first = episode_dir / (shot.get("文件夹") or "") / "首帧.jpg"
-        if first.exists():
+    # 1) 尾帧 → 本镜首帧（最强的锚，且是唯一权威）
+    if is_tail:
+        if episode_dir:
+            first = episode_dir / (shot.get("文件夹") or "") / "首帧.jpg"
+        else:
+            first = None
+        if first and first.exists():
             out.append(first)
+            # 尾帧有首帧就够了，房间图是冗余的（首帧里已有房间）
+            return out
 
     # 2) 基准场景图（扩展名自动探测）
     base = scene_ref_path()
@@ -939,10 +961,13 @@ def support_color_clause(shot: dict) -> str:
     return "\n".join(out)
 
 
-def common_block(cfg: dict, shot: dict, topic: str, cam: dict = None) -> str:
+def common_block(cfg: dict, shot: dict, topic: str, cam: dict = None,
+                 is_tail: bool = False) -> str:
     """
     首尾帧【共用段】——逐字复用，绝不允许有差异。
     这是第一层一致性保证。
+
+    is_tail=True 时跳过「参考图纠偏」段（原因见下方注释）。
     """
     seat_idx = build_seat_index(cfg)
     common = cfg["通用"]
@@ -1131,9 +1156,13 @@ def common_block(cfg: dict, shot: dict, topic: str, cam: dict = None) -> str:
         out += [sc.rstrip(), ""]
 
     # ---- 参考图纠偏（参考图与配置冲突的地方，显式否定掉）----
-    corr = ref_correction_clause(cfg, shot)
-    if corr:
-        out += [corr.rstrip(), ""]
+    # ⚠️ 只给【首帧】输出。尾帧的参考图只有本镜首帧（首帧里已经是正确的米白圆脸），
+    #    这时候再写「参考图里是银色金属球」等于反向诱导模型画银色——
+    #    实测 001 尾帧智谱清言的脑子就失控成了银色金属球。
+    if not is_tail:
+        corr = ref_correction_clause(cfg, shot)
+        if corr:
+            out += [corr.rstrip(), ""]
 
     # ---- 构图锚点（量化坐标）----
     ac = anchor_clause(cfg, shot)
@@ -1206,12 +1235,23 @@ def assemble(cfg: dict, shot: dict, frame: str, topic: str, lines_map: dict,
           让模型明确知道"哪些能变、哪些绝对不能变"。
     """
     is_start = frame == "首帧"
-    common_text = common_block(cfg, shot, topic, cam)
+    common_text = common_block(cfg, shot, topic, cam, is_tail=not is_start)
     diff_text = diff_block(cfg, shot, frame, lines_map, topic)
     common_cfg = cfg["通用"]
 
     if is_start:
-        head = f"【{shot['文件夹']} · 首帧】"
+        head = "\n".join([
+            f"【{shot['文件夹']} · 首帧】",
+            "",
+            "[参考图]",
+            "<图片1> 是本房间的参考图，只用它确定【房间布局、画风、光线、材质】，"
+            "它里面没有角色、没有凳子。",
+            "<图片2> 及之后的图片是本镜入画角色的造型参考图，"
+            "只用于确定【角色本体造型、配色、配件】——每个角色对应其中一张，按出场顺序对应。",
+            "⚠️ 参考图里角色的【凳子】和【椅子】是示意性的、经常是错的，"
+            "凳子一律以【凳子清单】段写的颜色和位置为准。",
+            "",
+        ])
         tail = "\n".join([
             "[重要约束]",
             "这是首帧。后续的尾帧只能改变三件事：嘴部开合、道具状态、特效强度。"
@@ -1229,6 +1269,14 @@ def assemble(cfg: dict, shot: dict, frame: str, topic: str, lines_map: dict,
         "角色在画面中的位置、邻座挂接、画风、光线、景别。",
         "在完全相同的画面上，只做下面【允许的差异】里列出的改变，其余一切保持不变。",
         "",
+        "[参考图]",
+        "⭐ <图片1> 就是【本镜的首帧】——它是你这一张图要直接延续的那一帧，"
+        "是唯一的画面基准。",
+        "必须以 <图片1> 为底稿，只在它上面改【允许的差异白名单】里列出的那三件事，"
+        "其余每一个像素都保持和 <图片1> 一致。",
+        "⚠️ <图片1> 里角色的脸、头、配色、道具、凳子颜色和位置都已经定好了，"
+        "直接照抄 <图片1> 里画出来的样子，不要重新设计、不要凭印象改画。",
+        "",
     ])
 
     tail = "\n".join([
@@ -1237,11 +1285,14 @@ def assemble(cfg: dict, shot: dict, frame: str, topic: str, lines_map: dict,
         "2. 道具状态（书/卷轴/天平等的展开程度、手臂动作进度）",
         "3. 特效强度（首帧无特效 → 尾帧出现指定特效）",
         "",
-        "[角色本人不变 — 逐项复现首帧]",
+        "[角色本人不变 — 逐项复现 <图片1>（本镜首帧）]",
         "主角和每个邻座都还是同一批角色：相同的脸型、相同的发型发色、相同的服装配饰、"
         "相同的本体造型与道具（例如天平精灵必须是天平底座 + 两个托盘 + 翻开的蓝书，"
         "月球精灵必须是带陨石坑的银白圆球，鲸鱼/章鱼保持动物本体，不能变成人形角色）。"
         "邻座仍留在首帧的同一侧、露出同样的部分（不能换边、不能消失、不能换成别的角色）。",
+        "⚠️ 每个角色的脸/头/本体颜色，一律【照抄 <图片1> 里画出来的那个】，"
+        "不要根据任何其他参考图或印象重新设定——"
+        "曾经因为多传了一张角色立绘，智谱清言的米白色圆脸就被照抄成了银色金属球。",
         "每一把小圆凳也必须和首帧一模一样：颜色不能变、位置不能变、"
         "空着的凳子必须仍然是空的（不能突然多出人坐）。",
         "",
@@ -1471,6 +1522,7 @@ def generate_all(episode_dir: str, topic: str):
 
     print(f"\n✅ 完成 {len(shots) * 4} 个 prompt/文本，共 {total} 字符")
     print("   LLM token 消耗：≈0（全是模板变量替换）")
+    return {"shots": len(shots), "total_prompts": len(shots) * 4, "chars": total}
 
 
 if __name__ == "__main__":

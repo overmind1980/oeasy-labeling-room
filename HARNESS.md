@@ -13,9 +13,10 @@
              （机位池/运镜池/节奏池/角色动作池按权重抽；单人特写 95%；邻座必抽反应动作）
              照骨架写集配置（config/剧集/红楼梦.yaml）：补台词、展开动作描述
   → Step 1.5: python3 pipeline/episode_builder.py --topic 红楼梦
-             → 剧本 + 台词本 + 3个任务清单 + 分镜头脚本 + 28个prompt/文本
+             → 剧本 + 台词本 + 情绪本 + 3个任务清单 + 分镜头脚本 + 28个prompt/文本
                （每镜：首帧/尾帧 + 视频提示词 + 台词文本）
              （有台词镜头带 [本镜配音] 对白标注；视频提示词不含台词，自动安全自检）
+             （总调用；6 个子程序在 pipeline/builders/ 下，各自可单独跑）
   → Step 2: python3 pipeline/tts_generator.py → 6 条配音.wav + 真实时长
   → Step 3: Agent 调 GenerateImage → 每个镜头 首帧.jpg（只生成首帧）
   → Step 4: Agent 调 GenerateVideo → 每个镜头 镜头视频.mp4（首帧 → 视频）
@@ -131,6 +132,18 @@ cp config/剧集/_模板.yaml config/剧集/西游记.yaml
 python3 pipeline/episode_builder.py --topic 西游记
 ```
 
+**只重建其中一项**（改剧本只重出剧本，改配音参数只重出配音清单，互不牵连）：
+```bash
+python3 pipeline/builders/script.py       --topic 西游记   # → 剧本/西游记剧本.md
+python3 pipeline/builders/lines.py        --topic 西游记   # → 台词本.txt + 情绪本.txt
+python3 pipeline/builders/voice_tasks.py  --topic 西游记   # → 语音生成任务清单.yaml
+python3 pipeline/builders/image_tasks.py  --topic 西游记   # → 图像生成任务清单.yaml
+python3 pipeline/builders/video_tasks.py  --topic 西游记   # → 视频生成任务清单.yaml
+python3 pipeline/builders/storyboard.py   --topic 西游记   # → 分镜头脚本.md
+# 或走总调用的单步开关
+python3 pipeline/episode_builder.py --topic 西游记 --只 剧本
+```
+
 ---
 
 ## 五、三条空间铁律（最容易写错的地方）
@@ -177,7 +190,14 @@ python3 pipeline/episode_builder.py --topic 西游记
 │   ├── VOICE_SETUP.md                ← 旧文件，已合并进 README_VOICE.md
 │   └── templates/                    ← 写作参考（引擎不读）
 ├── pipeline/
-│   ├── episode_builder.py            ← ⭐ 一个 YAML → 整集产物
+│   ├── episode_builder.py            ← ⭐ 一个 YAML → 整集产物（总调用，串起下面 6 个子程序）
+│   ├── builders/                     ← ⭐ 构建子程序（每个都能单独跑）
+│   │   ├── script.py                 ←   → 剧本/{题目}剧本.md
+│   │   ├── lines.py                  ←   → 剧本/台词本.txt + 剧本/情绪本.txt
+│   │   ├── voice_tasks.py            ←   → 剧本/语音生成任务清单.yaml
+│   │   ├── image_tasks.py            ←   → 剧本/图像生成任务清单.yaml
+│   │   ├── video_tasks.py            ←   → 剧本/视频生成任务清单.yaml
+│   │   └── storyboard.py             ←   → 分镜头脚本.md
 │   ├── roles.py                      ← 角色索引（标识 → 角色配置）
 │   ├── tts_generator.py              ← 配音（多提供方 + 情绪，硬约束）
 │   ├── emotion_infer.py              ← ⭐ 情绪推断（台词 + 人物性格 + 镜头节奏）

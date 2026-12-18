@@ -43,6 +43,9 @@
             class="bg-slate-700 border border-slate-600 rounded px-3 py-1.5 text-sm min-w-[200px]">
     </select>
     <span id="episode-info" class="text-xs text-slate-500"></span>
+    <button onclick="buildEpisode()" class="text-sm bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 rounded">
+      🏗️ 一条命令构建整集
+    </button>
     <button onclick="regeneratePrompts()" class="text-sm bg-purple-600 hover:bg-purple-700 px-3 py-1.5 rounded">
       🎯 一键重生成所有prompt
     </button>
@@ -54,18 +57,18 @@
 
 <!-- 主导航 Tab -->
 <nav class="bg-slate-800/50 border-b border-slate-700 px-6 flex gap-1">
+  <button onclick="switchTab('flow')" id="tab-flow" class="px-5 py-3 border-b-2 border-blue-500 text-blue-400">📖 主线流程</button>
+  <button onclick="switchTab('config')" id="tab-config" class="px-5 py-3 border-b-2 border-transparent hover:border-slate-400">⚙️ 固定配置</button>
   <button onclick="switchTab('script')" id="tab-script" class="px-5 py-3 border-b-2 border-transparent hover:border-slate-400">📖 剧本</button>
   <button onclick="switchTab('tasks')" id="tab-tasks" class="px-5 py-3 border-b-2 border-transparent hover:border-slate-400">📋 任务清单</button>
   <button onclick="switchTab('lines')" id="tab-lines" class="px-5 py-3 border-b-2 border-transparent hover:border-slate-400">💬 台词本</button>
-  <button onclick="switchTab('shots')" id="tab-shots" class="px-5 py-3 border-b-2 border-blue-500 text-blue-400">🎬 镜头</button>
-  <button onclick="switchTab('config')" id="tab-config" class="px-5 py-3 border-b-2 border-transparent hover:border-slate-400">⚙️ 固定配置</button>
-  <button onclick="switchTab('flow')" id="tab-flow" class="px-5 py-3 border-b-2 border-transparent hover:border-slate-400">📖 主线流程</button>
+  <button onclick="switchTab('shots')" id="tab-shots" class="px-5 py-3 border-b-2 border-transparent hover:border-slate-400">🎬 镜头</button>
 </nav>
 
 <main class="p-6">
   <!-- ====== 剧本 ====== -->
   <div id="panel-script" class="hidden">
-    <div class="flex gap-2 mb-2 text-slate-400 text-sm"><span>路径：</span><code class="text-blue-400">剧本/剧本.md</code></div>
+    <div class="flex gap-2 mb-2 text-slate-400 text-sm"><span>路径：</span><code class="text-blue-400">剧本/{题目}剧本.md</code></div>
     <textarea id="script-editor" class="w-full h-[600px] bg-slate-800 border border-slate-600 rounded p-4 file-content"></textarea>
     <div class="mt-2 flex gap-2">
       <button onclick="saveFile('剧本/剧本.md', 'script-editor')" class="bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded text-sm">💾 保存</button>
@@ -75,14 +78,26 @@
 
   <!-- ====== 任务清单 ====== -->
   <div id="panel-tasks" class="hidden">
+    <div class="mb-3 bg-slate-800 border border-slate-600 rounded-lg p-3 text-xs text-slate-300">
+      <b class="text-yellow-300">这三个清单由三个独立子程序生成</b>，改完对应配置后单独重跑即可：
+      <div class="mt-2 space-y-1 font-mono text-[11px]">
+        <div>🎤 <span class="text-blue-400">pipeline/builders/voice_tasks.py --topic {题目}</span> → 剧本/语音生成任务清单.yaml</div>
+        <div>🖼️ <span class="text-blue-400">pipeline/builders/image_tasks.py --topic {题目}</span> → 剧本/图像生成任务清单.yaml</div>
+        <div>🎬 <span class="text-blue-400">pipeline/builders/video_tasks.py --topic {题目}</span> → 剧本/视频生成任务清单.yaml</div>
+        <div class="pt-1 text-slate-400">总调用：<span class="text-green-400">python3 pipeline/episode_builder.py --topic {题目}</span>（一次跑完 6 个子程序 + prompt + 三道自检）</div>
+      </div>
+    </div>
     <div class="grid grid-cols-3 gap-4">
       <div><h3 class="font-bold mb-2 text-green-400">🎤 语音任务</h3>
+        <div class="text-[11px] font-mono text-slate-500 mb-1">剧本/语音生成任务清单.yaml</div>
         <textarea id="task-voice" class="w-full h-[500px] bg-slate-800 border border-slate-600 rounded p-2 text-xs file-content"></textarea>
         <button onclick="saveFile('剧本/语音生成任务清单.yaml', 'task-voice')" class="mt-2 text-xs bg-green-600 px-3 py-1 rounded">💾 保存</button></div>
       <div><h3 class="font-bold mb-2 text-blue-400">🖼️ 图像任务</h3>
+        <div class="text-[11px] font-mono text-slate-500 mb-1">剧本/图像生成任务清单.yaml</div>
         <textarea id="task-image" class="w-full h-[500px] bg-slate-800 border border-slate-600 rounded p-2 text-xs file-content"></textarea>
         <button onclick="saveFile('剧本/图像生成任务清单.yaml', 'task-image')" class="mt-2 text-xs bg-blue-600 px-3 py-1 rounded">💾 保存</button></div>
       <div><h3 class="font-bold mb-2 text-purple-400">🎬 视频任务</h3>
+        <div class="text-[11px] font-mono text-slate-500 mb-1">剧本/视频生成任务清单.yaml</div>
         <textarea id="task-video" class="w-full h-[500px] bg-slate-800 border border-slate-600 rounded p-2 text-xs file-content"></textarea>
         <button onclick="saveFile('剧本/视频生成任务清单.yaml', 'task-video')" class="mt-2 text-xs bg-purple-600 px-3 py-1 rounded">💾 保存</button></div>
     </div>
@@ -90,13 +105,26 @@
 
   <!-- ====== 台词本 ====== -->
   <div id="panel-lines" class="hidden">
-    <div class="flex gap-2 mb-2 text-slate-400 text-sm"><span>路径：</span><code class="text-blue-400">剧本/台词本.txt</code></div>
-    <textarea id="lines-editor" class="w-full h-[500px] bg-slate-800 border border-slate-600 rounded p-4 file-content"></textarea>
-    <button onclick="saveFile('剧本/台词本.txt', 'lines-editor')" class="mt-2 bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded text-sm">💾 保存</button>
+    <div class="mb-3 bg-slate-800 border border-slate-600 rounded-lg p-3 text-xs text-slate-300">
+      由 <span class="font-mono text-blue-400">pipeline/builders/lines.py --topic {题目}</span> 生成，
+      两个文件配套：台词本管「说了什么」，情绪本管「怎么念」。
+    </div>
+    <div class="grid grid-cols-2 gap-4">
+      <div>
+        <div class="flex gap-2 mb-2 text-slate-400 text-sm"><span>路径：</span><code class="text-blue-400">剧本/台词本.txt</code></div>
+        <textarea id="lines-editor" class="w-full h-[500px] bg-slate-800 border border-slate-600 rounded p-4 file-content"></textarea>
+        <button onclick="saveFile('剧本/台词本.txt', 'lines-editor')" class="mt-2 bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded text-sm">💾 保存</button>
+      </div>
+      <div>
+        <div class="flex gap-2 mb-2 text-slate-400 text-sm"><span>路径：</span><code class="text-blue-400">剧本/情绪本.txt</code></div>
+        <textarea id="emotion-editor" class="w-full h-[500px] bg-slate-800 border border-slate-600 rounded p-4 file-content"></textarea>
+        <button onclick="saveFile('剧本/情绪本.txt', 'emotion-editor')" class="mt-2 bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded text-sm">💾 保存</button>
+      </div>
+    </div>
   </div>
 
   <!-- ====== 镜头 ====== -->
-  <div id="panel-shots">
+  <div id="panel-shots" class="hidden">
     <div class="flex gap-4">
       <aside class="w-48 flex-shrink-0">
         <h3 class="text-sm text-slate-400 mb-3">镜头列表</h3>
@@ -170,36 +198,39 @@
 
   <!-- ====== 固定配置 ====== -->
   <div id="panel-config" class="hidden">
-    <div class="mb-4 bg-slate-800 border border-slate-600 rounded-lg p-4">
-      <h3 class="text-lg font-bold text-blue-400 mb-2">⚙️ 固定配置说明</h3>
-      <p class="text-sm text-slate-300 leading-relaxed">
-        下面这些是 harness 里<b class="text-yellow-300">已经固定下来</b>的东西——
-        改一次，所有集、所有 prompt 自动同步，不影响任何一集的具体内容。
-        每集自己的东西（题目、台词、镜头、动作）只在
-        <code class="text-blue-400">config/剧集/{题目}.yaml</code> 里。
-      </p>
-      <div class="grid grid-cols-4 gap-3 mt-4 text-xs">
-        <div class="bg-slate-700/50 rounded p-3">
-          <div class="text-yellow-300 font-bold mb-1">① 空间规则层</div>
-          <div class="text-slate-300">config/镜头规则.yaml —— 凳子数量、朝向、座次、景别、邻座挂接、构图锚点</div>
-        </div>
-        <div class="bg-slate-700/50 rounded p-3">
-          <div class="text-cyan-300 font-bold mb-1">② 机位层</div>
-          <div class="text-slate-300">config/机位.yaml —— 几人入画、从哪个角度拍、镜头怎么运动、整集节奏起伏</div>
-        </div>
-        <div class="bg-slate-700/50 rounded p-3">
-          <div class="text-green-300 font-bold mb-1">③ 角色 / 场景层</div>
-          <div class="text-slate-300">config/角色/、config/场景/ —— 长相、口癖、音色、<b class="text-yellow-300">应援色</b>、房间长什么样</div>
-        </div>
-        <div class="bg-slate-700/50 rounded p-3">
-          <div class="text-purple-300 font-bold mb-1">④ 引擎层</div>
-          <div class="text-slate-300">config/引擎.yaml —— 图像/视频/语音/合成走哪条路</div>
+    <!-- 顶栏：生成一集配置入口 -->
+    <div class="mb-4 bg-gradient-to-r from-emerald-900/40 to-blue-900/40 border border-emerald-700 rounded-lg p-4">
+      <div class="flex items-center gap-3 mb-2">
+        <span class="text-2xl">📘</span>
+        <div>
+          <h3 class="font-bold text-emerald-300">写一集配置</h3>
+          <p class="text-xs text-slate-300">
+            构建侧 · 第 1 步：输入题目 → 模板 + 抽签骨架 → <code class="text-blue-400">config/剧集/{题目}.yaml</code>
+          </p>
         </div>
       </div>
+      <div class="flex gap-2 flex-wrap items-center">
+        <input id="cfg-new-topic" type="text" placeholder="新题目，比如 西游记"
+               class="flex-1 min-w-[180px] bg-slate-800 border border-slate-600 rounded px-3 py-2 text-sm">
+        <input id="cfg-new-seed" type="number" placeholder="seed（可留空，按题目自动算）"
+               class="w-[180px] bg-slate-800 border border-slate-600 rounded px-3 py-2 text-sm">
+        <input id="cfg-new-shots" type="number" placeholder="镜头数 7" value="7"
+               class="w-[100px] bg-slate-800 border border-slate-600 rounded px-3 py-2 text-sm">
+        <button onclick="generateEpisodeConfig()"
+                class="bg-emerald-600 hover:bg-emerald-700 px-4 py-2 rounded text-sm font-bold">
+          🎲 生成骨架
+        </button>
+        <span class="text-[11px] text-slate-500">（换 seed = 换发言顺序/机位/挂接）</span>
+      </div>
+      <div id="cfg-new-result" class="mt-3 hidden text-xs text-emerald-300 bg-slate-900 border border-emerald-800 rounded px-3 py-2"></div>
     </div>
-    <div class="flex gap-4">
+
+    <!-- 子标签页：5 类固定配置 -->
+    <div id="config-groups-nav" class="flex gap-1 border-b border-slate-700 mb-0"></div>
+
+    <div class="flex gap-4 mt-4">
       <aside class="w-64 flex-shrink-0">
-        <h3 class="text-sm text-slate-400 mb-3">配置项</h3>
+        <h3 id="config-group-title" class="text-sm text-slate-400 mb-3">配置项</h3>
         <div id="config-list" class="space-y-1"></div>
       </aside>
       <section class="flex-1">
@@ -258,6 +289,44 @@
         </div>
       </div>
 
+      <!-- 子程序表（仅「一条命令构建整集」这一步有） -->
+      <div id="flow-subs" class="hidden mt-4">
+        <h5 class="text-xs text-slate-400 font-bold mb-2">🧩 拆开的子程序（每个都能单独跑）</h5>
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs">
+            <thead>
+              <tr class="text-yellow-300 border-b border-slate-700">
+                <th class="text-left py-1 px-2">子程序</th>
+                <th class="text-left py-1 px-2">程序</th>
+                <th class="text-left py-1 px-2">单独运行的命令</th>
+                <th class="text-left py-1 px-2">产出</th>
+                <th class="text-left py-1 px-2">状态</th>
+              </tr>
+            </thead>
+            <tbody id="flow-subs-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- 构建产物文件列表（步骤 4：可直接看、可直接改） -->
+      <div id="flow-files" class="hidden mt-4">
+        <h5 class="text-xs text-slate-400 font-bold mb-2 flex items-center gap-2">
+          📁 构建产物文件（6 个，直接点击预览 / 编辑）
+          <button onclick="reloadBuildFiles()" class="text-[10px] bg-slate-700 hover:bg-slate-600 px-2 py-0.5 rounded">🔄 刷新</button>
+        </h5>
+        <div id="flow-files-body" class="space-y-1.5"></div>
+      </div>
+
+      <!-- config/ 固定配置文件列表（步骤 1：镜头规则/机位/角色/场景/引擎 + 剧集） -->
+      <div id="flow-config" class="hidden mt-4">
+        <h5 class="text-xs text-slate-400 font-bold mb-2 flex items-center gap-2">
+          ⚙️ config/ 固定配置文件（改了所有集都生效）
+          <span class="text-[10px] text-amber-400">⚠️ 小心改</span>
+          <button onclick="reloadConfigFiles()" class="text-[10px] bg-slate-700 hover:bg-slate-600 px-2 py-0.5 rounded ml-auto">🔄 刷新</button>
+        </h5>
+        <div id="flow-config-body" class="space-y-1.5"></div>
+      </div>
+
       <div class="flex justify-between items-center mt-6 pt-4 border-t border-slate-700">
         <button id="flow-prev" onclick="flowGo(-1)" class="px-4 py-2 rounded bg-slate-700 hover:bg-slate-600 text-sm">← 上一步</button>
         <span id="flow-pageno" class="text-xs text-slate-500"></span>
@@ -284,12 +353,10 @@ let allTasks = {};
 window.onload = async () => {
   await loadEpisodes();
   await loadApiStatus();
-  switchTab('shots');
+  switchTab('flow');
   startPolling();
 };
 
-// ===== 固定配置面板 =====
-let configTree = [];
 
 // ===== 主线流程（翻页）=====
 let flowSteps = [];
@@ -311,7 +378,8 @@ async function loadFlow() {
       title="${escapeHtml(s.标题)}">${s.图标} ${s.序号}</button>`;
   }).join('');
 
-  flowIdx = 0;
+  // 保持在当前步骤（重跑构建后不要跳回第 0 步）
+  if (flowIdx >= flowSteps.length) flowIdx = 0;
   renderFlow();
 }
 
@@ -347,12 +415,198 @@ function renderFlow() {
 
   document.getElementById('flow-detail').textContent = s.详情 || '';
 
+  // ===== Step 0 特殊渲染：4 列大卡片（输入/构建/生产/收尾）=====
+  if (s.序号 === 0) {
+    const GROUPS = [
+      {名字: '输入侧', 图标: '🗺️', 配色: 'from-blue-900/60 to-slate-900/60',   边框: 'border-blue-600',   文字: 'text-blue-300',   步骤: [0, 1, 2], 说明: '了解流程 → 确认固定配置 → 输入题目（3 步，人参与）'},
+      {名字: '构建侧', 图标: '🏗️', 配色: 'from-emerald-900/60 to-slate-900/60', 边框: 'border-emerald-600', 文字: 'text-emerald-300', 步骤: [3, 4],    说明: '写一集 YAML → 一条命令展开成剧本/prompt/清单（0 token）'},
+      {名字: '生产侧', 图标: '🎬', 配色: 'from-orange-900/60 to-slate-900/60',   边框: 'border-orange-600',  文字: 'text-orange-300',   步骤: [5, 6, 7, 8], 说明: '配音 → prompt → 首帧 → 视频（4 步，每步都是流式+预览）'},
+      {名字: '收尾侧', 图标: '🎞️', 配色: 'from-purple-900/60 to-slate-900/60',   边框: 'border-purple-600',  文字: 'text-purple-300',   步骤: [9, 10],   说明: '剪映工程草稿 → 最终成片（2 步）'},
+    ];
+    const esc = (t) => String(t || '').replace(/[<>]/g, c => c === '<' ? '＜' : '＞');
+    const grid = GROUPS.map(g => {
+      const items = g.步骤.map(n => {
+        const st = flowSteps[n];
+        if (!st) return '';
+        const statusClass =
+          st.状态 === '完成' ? 'bg-green-700/50 border-green-600 text-green-200' :
+          st.状态 === '部分完成' ? 'bg-yellow-700/50 border-yellow-500 text-yellow-200' :
+          'bg-slate-800 border-slate-600 text-slate-300 hover:border-slate-400';
+        return `<button onclick="flowJump(${n})"
+          class="w-full text-left bg-slate-800/80 border border-slate-700 hover:border-white rounded p-2 transition-all hover:-translate-y-0.5 group">
+          <div class="flex items-center gap-2">
+            <span class="text-lg group-hover:scale-110 transition-transform">${st.图标}</span>
+            <span class="text-[10px] text-slate-500 font-mono">STEP ${st.序号}</span>
+            <span class="text-xs font-bold text-slate-100 flex-1">${esc(st.标题)}</span>
+            <span class="text-[9px] px-1.5 py-0.5 rounded bg-slate-700 text-slate-300">${st.状态}</span>
+          </div>
+          <div class="text-[10px] text-slate-500 mt-1.5 pl-7">${esc((st.副标题 || '').replace(/^【[^】]*】/, ''))}</div>
+        </button>`;
+      }).join('');
+      return `<div class="bg-gradient-to-b ${g.配色} border-2 ${g.边框} rounded-lg p-3 flex flex-col gap-2 min-h-[280px]">
+        <div class="flex items-center gap-2 pb-2 border-b border-slate-700">
+          <span class="text-2xl">${g.图标}</span>
+          <div>
+            <h4 class="font-bold text-sm ${g.文字}">${g.名字}</h4>
+            <p class="text-[10px] text-slate-400">${g.说明}</p>
+          </div>
+        </div>
+        <div class="flex flex-col gap-1.5 flex-1">${items}</div>
+      </div>`;
+    }).join('');
+    document.getElementById('flow-detail').innerHTML = `<div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">${grid}</div>
+      <p class="text-xs text-slate-500 mt-3 pl-1">💡 点任意一个小卡片直接跳到对应步骤 — 上面步骤条也是同样的跳转</p>`;
+    return;  // step 0 已渲染完毕，不走下面的 actionBar 逻辑
+  }
+
+  // 可点击步骤：按序号决定显示什么操作按钮 + 预览区
+  let actionBar = '';
+
+  // ===== 步骤 6：组装首尾帧 prompt — 4 个文件的详细生成链路 =====
+  if (s.序号 === 6 && s.prompt_files) {
+    const esc = (t) => String(t || '').replace(/[<>]/g, c => c === '<' ? '＜' : '＞');
+    const FILE_ICONS = {'首帧.txt': '🖼️', '尾帧.txt': '🎞️', '视频提示词.txt': '🎬', '台词.txt': '💬'};
+    const CARD_COLORS = [
+      {border: 'border-blue-500', text: 'text-blue-300', bg: 'bg-blue-900/20'},
+      {border: 'border-purple-500', text: 'text-purple-300', bg: 'bg-purple-900/20'},
+      {border: 'border-orange-500', text: 'text-orange-300', bg: 'bg-orange-900/20'},
+      {border: 'border-green-500', text: 'text-green-300', bg: 'bg-green-900/20'},
+    ];
+    let cards = s.prompt_files.map((f, i) => {
+      const c = CARD_COLORS[i % CARD_COLORS.length];
+      const skel = (f.模板骨架 || []).map(k => `<div class="text-[10px] text-slate-400 pl-3 leading-relaxed">· ${esc(k)}</div>`).join('');
+      return `
+        <div class="${c.bg} border ${c.border} rounded-lg p-3">
+          <div class="flex items-center gap-2 mb-2 pb-2 border-b border-slate-700">
+            <span class="text-xl">${FILE_ICONS[f['文件']] || '📄'}</span>
+            <span class="font-bold ${c.text}">${esc(f['文件'])}</span>
+          </div>
+          <div class="space-y-1.5 text-[11px]">
+            ${f['生成函数'] ? `<div><span class="text-slate-500">函数：</span><code class="text-cyan-300">${esc(f['生成函数'])}</code></div>` : ''}
+            ${f['来源'] ? `<div><span class="text-slate-500">来源：</span><span class="text-slate-200">${esc(f['来源'])}</span></div>` : ''}
+            ${f['参考图'] ? `<div><span class="text-slate-500">参考图：</span><span class="text-yellow-300">${esc(f['参考图'])}</span></div>` : ''}
+            ${f['约束来源'] ? `<div><span class="text-slate-500">约束：</span><span class="text-red-300">${esc(f['约束来源'])}</span></div>` : ''}
+            ${f['⚠️ 绝对不能写'] ? `<div class="bg-red-900/30 border border-red-700 rounded px-2 py-1"><span class="text-red-300 font-bold">⚠️ 禁止写入：</span><span class="text-red-200">${esc(f['⚠️ 绝对不能写'])}</span></div>` : ''}
+          </div>
+          <div class="mt-2 pt-2 border-t border-slate-700">
+            <div class="text-[10px] text-slate-500 mb-1">模板骨架：</div>
+            ${skel}
+          </div>
+        </div>`;
+    }).join('');
+    actionBar = `
+      <div class="mt-4 grid grid-cols-1 md:grid-cols-2 gap-3">${cards}</div>
+      <details class="mt-4 bg-slate-900 border border-slate-700 rounded p-3">
+        <summary class="cursor-pointer text-xs font-bold text-slate-300">📚 prompt_engine.py 完整控制链路（点击展开）</summary>
+        <pre class="mt-2 text-[11px] text-slate-300 whitespace-pre-wrap font-mono leading-relaxed">${esc(s.prompt_engine_code || '')}</pre>
+      </details>
+    `;
+  }
+  // ===== 步骤 6 结束 =====
+
+  // ===== 步骤 7/8：生成引擎补充 =====
+  if ((s.序号 === 7 || s.序号 === 8) && s.生成引擎) {
+    const e = s.生成引擎;
+    actionBar = `
+      <div class="mt-3 bg-slate-900 border border-slate-700 rounded p-3 text-[11px] space-y-1">
+        <div><span class="text-slate-500">引擎：</span><span class="text-cyan-300 font-bold">${esc(e['引擎'])}</span></div>
+        <div><span class="text-slate-500">调用：</span><code class="text-yellow-300">${esc(e['调用端点'])}</code></div>
+        <div><span class="text-slate-500">输入：</span><span class="text-slate-200">${esc(e['输入文件'] || e['输入'])}</span></div>
+        ${e['参考图传递'] ? `<div><span class="text-slate-500">参考图：</span><span class="text-slate-200">${esc(e['参考图传递'])}</span></div>` : ''}
+        ${e['⚠️ 注意'] ? `<div class="text-red-300">⚠️ ${esc(e['⚠️ 注意'])}</div>` : ''}
+      </div>
+    `;
+  }
+
+  if (s.可点击 && s.标题 === '写一集配置') {
+    actionBar = `<div class="mt-3 flex items-center gap-2 flex-wrap">
+      <span class="text-xs text-slate-400">👉 不是手动 cp 模板，而是用题目 + 抽签骨架生成</span>
+      <button onclick="runFlowStep('genConfig')" class="text-xs bg-emerald-600 hover:bg-emerald-700 px-3 py-1 rounded font-bold">
+        🎲 一键生成骨架（${currentEp}）
+      </button>
+      <button onclick="runFlowStep('regenConfig')" class="text-xs bg-yellow-700 hover:bg-yellow-600 px-3 py-1 rounded">
+        🔄 换 seed 重抽
+      </button>
+    </div>`;
+  }
+  // 步骤 5：配音 → ▶ 流式生成配音 + 配音预览网格
+  if (s.序号 === 5) {
+    actionBar = `<div class="mt-3 flex items-center gap-2 flex-wrap">
+      <button onclick="streamVoice()" class="text-xs bg-orange-600 hover:bg-orange-700 px-3 py-1 rounded font-bold">▶ 流式生成全部配音</button>
+      <span class="text-[11px] text-slate-500">（edge-tts 免费，每条台词~5 秒）</span>
+    </div>
+    <div id="step5-voice-preview" class="mt-3"></div>`;
+  }
+  // 步骤 7：首帧 → ▶ 生成首帧（MCP）+ 首尾帧预览网格
+  if (s.序号 === 7) {
+    actionBar = `<div class="mt-3 flex items-center gap-2 flex-wrap">
+      <span class="text-[11px] text-slate-500">▶ 生成首尾帧图片用 Trae 内置 GenerateImage</span>
+    </div>
+    <div id="step7-frame-preview" class="mt-3"></div>`;
+  }
+  // 步骤 8：视频 → ▶ 生成视频（MCP）+ 视频预览网格
+  if (s.序号 === 8) {
+    actionBar = `<div class="mt-3 flex items-center gap-2 flex-wrap">
+      <span class="text-[11px] text-slate-500">▶ 生成视频用 Trae 内置 GenerateVideo</span>
+    </div>
+    <div id="step8-video-preview" class="mt-3"></div>`;
+  }
+  document.getElementById('flow-detail').innerHTML = (s.详情 ? escapeHtml(s.详情) : '') + actionBar;
+
+  // 步骤 5/7/8 的预览区异步加载
+  if (s.序号 === 5) loadAndRenderVoicePreview();
+  if (s.序号 === 7) loadAndRenderFramePreview();
+  if (s.序号 === 8) loadAndRenderVideoPreview();
+
   document.getElementById('flow-outputs').innerHTML = (s.产出 || []).map(o =>
     `<li class="text-xs text-slate-300 font-mono">· ${escapeHtml(o)}</li>`).join('')
     || '<li class="text-xs text-slate-500">（无）</li>';
 
   const cmd = s.命令 || '（这一步由 Agent 调工具完成，不需要命令）';
   document.getElementById('flow-cmd').textContent = cmd;
+
+  // 子程序表（构建整集那一步）
+  const subs = s.子程序 || [];
+  const subsBox = document.getElementById('flow-subs');
+  if (subs.length) {
+    subsBox.classList.remove('hidden');
+    document.getElementById('flow-subs-body').innerHTML = subs.map(sp => {
+      const done = sp.状态 === '完成';
+      return `<tr class="border-b border-slate-800 align-top">
+        <td class="py-1 px-2 font-bold text-slate-200 whitespace-nowrap">${escapeHtml(sp.名称)}</td>
+        <td class="py-1 px-2 font-mono text-blue-400">${escapeHtml(sp.程序)}</td>
+        <td class="py-1 px-2 font-mono text-green-400 whitespace-pre-wrap">${escapeHtml(sp.命令)}</td>
+        <td class="py-1 px-2 text-slate-300">${escapeHtml(sp.产出)}</td>
+        <td class="py-1 px-2 whitespace-nowrap">
+          <span class="px-1.5 py-0.5 rounded ${done ? 'bg-green-600 text-white' : 'bg-slate-700 text-slate-300'}">${escapeHtml(sp.状态)}</span>
+          <button onclick="buildSub('${escapeHtml(sp.名称)}')" class="ml-1 px-1.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-[10px]">▶ 跑</button>
+        </td>
+      </tr>`;
+    }).join('');
+  } else {
+    subsBox.classList.add('hidden');
+    document.getElementById('flow-subs-body').innerHTML = '';
+  }
+
+  // 构建产物文件列表（步骤 4：6 个文件，可直接预览/编辑）
+  const filesBox = document.getElementById('flow-files');
+  if (s.序号 === 4) {
+    filesBox.classList.remove('hidden');
+    reloadBuildFiles();
+  } else {
+    filesBox.classList.add('hidden');
+    document.getElementById('flow-files-body').innerHTML = '';
+  }
+
+  // config/ 固定配置面板（步骤 1）
+  const cfgBox = document.getElementById('flow-config');
+  if (s.序号 === 1) {
+    cfgBox.classList.remove('hidden');
+    reloadConfigFiles();
+  } else {
+    cfgBox.classList.add('hidden');
+    document.getElementById('flow-config-body').innerHTML = '';
+  }
 
   document.getElementById('flow-pageno').textContent = `${flowIdx + 1} / ${flowSteps.length}`;
   document.getElementById('flow-prev').disabled = flowIdx === 0;
@@ -367,37 +621,99 @@ function renderFlow() {
   });
 }
 
-async function loadConfigTree() {
-  const res = await fetch('/api/config/tree');
-  configTree = await res.json();
-  const list = document.getElementById('config-list');
-  list.innerHTML = configTree.map((c, i) =>
-    `<button onclick="selectConfig(${i})" class="config-btn w-full text-left px-3 py-2 rounded bg-slate-700 hover:bg-slate-600 text-sm">
-       <span class="text-slate-400 text-xs">${c.文件}</span><br>${c.key}
-     </button>`).join('');
+// ===== 固定配置面板 =====
+let configGroups = [];   // 5 类固定配置
+let configCurrentGroup = 0;
 
-  // 本集配置追加在后面
-  try {
-    const r2 = await fetch(`/api/config/episode?topic=${encodeURIComponent(currentEp)}`);
-    if (r2.ok) {
-      const d = await r2.json();
-      configTree.push({key: `剧集/${currentEp}`, ...d});
-      list.innerHTML = configTree.map((c, i) =>
-        `<button onclick="selectConfig(${i})" class="config-btn w-full text-left px-3 py-2 rounded bg-slate-700 hover:bg-slate-600 text-sm">
-           <span class="text-slate-400 text-xs">${c.文件}</span><br>${c.key}
-         </button>`).join('');
-    }
-  } catch(e) {}
+async function loadConfigTree() {
+  const res = await fetch(`/api/config/tree?topic=${encodeURIComponent(currentEp)}`);
+  const d = await res.json();
+  configGroups = d.groups || [];
+
+  // 子标签页按钮
+  const nav = document.getElementById('config-groups-nav');
+  nav.innerHTML = configGroups.map((g, i) => {
+    const count = g.items ? g.items.length : 0;
+    return `<button onclick="selectConfigGroup(${i})"
+      class="config-group-btn px-4 py-2 text-sm border-b-2 border-transparent hover:border-slate-400">
+      ${g.图标} ${g.名称}
+      <span class="text-[10px] text-slate-500">${count ? count + '项' : ''}</span>
+    </button>`;
+  }).join('');
+
+  // 当前集配置也作为一个子标签页（不属于固定配置，放在最后）——
+  // 后端现在返回「📚 所有剧集」分组（groups 里已经有了），
+  // 那个分组会同时列出 config/剧集/ 下全部集。
+  // 这里额外塞一个高亮的「📘 当前集（红楼梦）」按钮（单独放在 nav 最末尾），
+  // 方便从主线流程直接切过来。
+  if (d.当前集) {
+    // 在 groups 末尾也加一份（跟当前专属按钮指向同一份数据）
+    configGroups.push({
+      "名称": currentEp,
+      "图标": "📘",
+      "说明": `这一集的全部内容（不属于固定配置，改完只影响《${currentEp}》）。`,
+      "文件": `config/剧集/${currentEp}.yaml`,
+      "items": [d.当前集],
+    });
+    nav.insertAdjacentHTML('beforeend',
+      `<button onclick="selectConfigGroup(${configGroups.length - 1})"
+        class="config-group-btn px-4 py-2 text-sm border-b-2 border-transparent hover:border-slate-400">
+        📘 当前集（${currentEp}）
+      </button>`);
+  }
+
+  selectConfigGroup(0);
 }
 
-function selectConfig(idx) {
-  const c = configTree[idx];
+function selectConfigGroup(gi) {
+  configCurrentGroup = gi;
+  // 高亮子标签
+  document.querySelectorAll('.config-group-btn').forEach((btn, i) => {
+    const active = i === gi;
+    btn.classList.toggle('border-blue-500', active);
+    btn.classList.toggle('text-blue-400', active);
+    btn.classList.toggle('border-transparent', !active);
+  });
+
+  const g = configGroups[gi];
+  document.getElementById('config-group-title').innerHTML =
+    `<span class="font-bold text-blue-300">${g.图标} ${g.名称}</span>` +
+    (g.文件 ? `<span class="text-[11px] text-slate-500 ml-1">${escapeHtml(g.文件)}</span>` : '');
+
+  const items = g.items || [];
+  const list = document.getElementById('config-list');
+
+  // 组级说明放在顶部
+  let html = '';
+  if (g.说明) {
+    html += `<div class="mb-2 text-[11px] text-yellow-300 bg-slate-800 border-l-2 border-yellow-500 px-2 py-1 rounded">${escapeHtml(g.说明)}</div>`;
+  }
+  html += items.map((c, i) =>
+    `<button onclick="selectConfig(${gi}, ${i})" class="config-btn w-full text-left px-3 py-2 rounded bg-slate-700 hover:bg-slate-600 text-sm">
+       <span class="text-slate-400 text-xs">${escapeHtml(c.文件 || '')}</span><br>${escapeHtml(c.key)}
+     </button>`).join('');
+  list.innerHTML = html;
+
+  // 自动选中第一项（或唯一项）
+  if (items.length > 0) {
+    selectConfig(gi, 0);
+  } else {
+    document.getElementById('config-detail').classList.add('hidden');
+    document.getElementById('config-empty').classList.remove('hidden');
+  }
+}
+
+function selectConfig(gi, idx) {
+  configCurrentGroup = gi;
+  const c = configGroups[gi].items[idx];
+  if (!c) return;
+
   document.querySelectorAll('.config-btn').forEach(b => b.classList.remove('bg-blue-600'));
   document.getElementById('config-detail').classList.remove('hidden');
   document.getElementById('config-empty').classList.add('hidden');
   document.getElementById('config-title').textContent = c.key;
-  document.getElementById('config-file').textContent = c.文件;
-  document.getElementById('config-purpose').textContent = c.作用;
+  document.getElementById('config-file').textContent = c.文件 || '';
+  document.getElementById('config-purpose').textContent = c.作用 || '';
   const body = document.getElementById('config-body');
   body.innerHTML = renderYaml(c.数据);
   // 应援色总表额外渲染色卡
@@ -501,7 +817,74 @@ async function reloadAll() {
   await loadConfigTree();
 }
 
+// ===== 生成一集配置（步骤 3：写一集配置）=====
+async function runFlowStep(kind) {
+  // flow step 3 的快捷按钮
+  let body = { topic: currentEp, shots: 7 };
+  if (kind === 'regenConfig') {
+    body.seed = Math.floor(Math.random() * 1000000);
+    flashMsg(`🔄 换 seed=${body.seed} 重抽骨架中...`);
+  } else {
+    flashMsg('🎲 生成骨架中...');
+  }
+  const res = await fetch(`/api/config/episode/generate`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+  });
+  const d = await res.json();
+  if (!d.ok) { flashMsg('❌ ' + (d.error || '失败')); return; }
+  const s = d.统计 || {};
+  flashMsg(`✅ ${d.msg}　seed=${d.seed}　${s.镜头总数}镜头　发言顺序：${(s.发言顺序||[]).join('→')}`);
+  await reloadAll();
+  loadFlow();  // 重渲染步骤状态
+}
+
+async function generateEpisodeConfig() {
+  const topic = document.getElementById('cfg-new-topic').value.trim();
+  const seedEl = document.getElementById('cfg-new-seed');
+  const shotsEl = document.getElementById('cfg-new-shots');
+  const result = document.getElementById('cfg-new-result');
+  if (!topic) { flashMsg('⚠️ 请先输入题目'); return; }
+
+  const seedVal = seedEl.value.trim();
+  const shotsVal = parseInt(shotsEl.value) || 7;
+  flashMsg('🎲 生成骨架中...');
+
+  const body = { topic, shots: shotsVal };
+  if (seedVal) body.seed = parseInt(seedVal);
+
+  const res = await fetch(`/api/config/episode/generate`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+  });
+  const d = await res.json();
+  if (!d.ok) {
+    flashMsg('❌ ' + (d.error || '生成失败'));
+    result.classList.remove('hidden');
+    result.classList.remove('text-emerald-300');
+    result.classList.add('text-red-400');
+    result.textContent = '❌ ' + (d.error || '生成失败');
+    return;
+  }
+
+  flashMsg('✅ ' + d.msg);
+  result.classList.remove('hidden', 'text-red-400');
+  result.classList.add('text-emerald-300');
+  const s = d.统计 || {};
+  result.innerHTML =
+    `✅ 已生成 → <code>${d.文件}</code>　(seed=${d.seed}, ${s.镜头总数}个镜头)<br>` +
+    `🔁 发言顺序：<b>${(s.发言顺序 || []).join(' → ') || '（五人合影无台词）'}</b><br>` +
+    `📝 已写台词 ${s.已写台词} 条 · 待补占位 ${s.待补台词占位} 条　节奏曲线：${s.节奏 || '—'}`;
+
+  // 自动把新题目加入剧集下拉（如果不在）
+  await reloadAll();
+  // 选中「📚 所有剧集」子标签页（新生成的封神榜一眼可见）
+  const gi = configGroups.findIndex(g => g.图标 === '📚');
+  if (gi >= 0) selectConfigGroup(gi);
+}
+
+let currentTab = 'flow';
+
 function switchTab(name) {
+  currentTab = name;
   ['script','tasks','lines','shots','config','flow'].forEach(n => {
     document.getElementById(`panel-${n}`).classList.toggle('hidden', n !== name);
     const tab = document.getElementById(`tab-${n}`);
@@ -515,8 +898,10 @@ function switchTab(name) {
 function switchFrame(name) {
   currentFrame = name;
   ['start','end','voice','video'].forEach(n => {
-    document.getElementById(`frame-${n}`).classList.toggle('active', n === name);
-    document.getElementById(`panel-frame-${n}`).classList.toggle('hidden', n !== name);
+    const a = document.getElementById(`frame-${n}`);
+    const b = document.getElementById(`panel-frame-${n}`);
+    a?.classList.toggle('active', n === name);
+    b?.classList.toggle('hidden', n !== name);
   });
   refreshShotDetail();
 }
@@ -602,6 +987,7 @@ async function loadAllTextFiles() {
   await loadFile('剧本/图像生成任务清单.yaml', 'task-image');
   await loadFile('剧本/视频生成任务清单.yaml', 'task-video');
   await loadFile('剧本/台词本.txt', 'lines-editor');
+  await loadFile('剧本/情绪本.txt', 'emotion-editor');
 }
 
 async function saveFile(rel, editorId) {
@@ -625,6 +1011,976 @@ async function regeneratePrompt() {
   flashMsg((await res.json()).msg);
   await loadPrompt();
 }
+
+// 一条命令构建整集（总调用 episode_builder.py）
+// ===== 流式构建（步骤 4：一条命令构建整集）=====
+let buildLogEl = null;
+let buildSource = null;
+
+function _buildLogEnsure() {
+  // 第一次调用时把日志面板挂到步骤 4 卡片里（如果还没挂）
+  if (buildLogEl) {
+    // 已挂过，确保现在可见
+    document.getElementById('build-log-wrap')?.classList.remove('hidden');
+    return buildLogEl;
+  }
+
+  // 强制切到主线流程 + 步骤 4（不管当前看哪个 tab / 哪步）
+  if (typeof switchTab === 'function') switchTab('flow');
+  if (typeof flowJump === 'function') flowJump(4);
+
+  // 找步骤 4 卡片里的子程序表
+  const subs = document.getElementById('flow-subs');
+  const wrap = document.createElement('div');
+  wrap.id = 'build-log-wrap';
+  wrap.className = 'mt-4';  // 初始就不 hidden
+  wrap.innerHTML = `
+    <div class="flex items-center justify-between mb-2">
+      <h5 class="text-xs font-bold text-emerald-300">📟 实时构建日志</h5>
+      <button onclick="document.getElementById('build-log-wrap').classList.add('hidden')"
+              class="text-[10px] text-slate-400 hover:text-slate-200">✕ 关闭</button>
+    </div>
+    <div id="build-log" class="bg-slate-900 border border-slate-700 rounded p-3 text-xs font-mono leading-relaxed max-h-[400px] overflow-y-auto"></div>
+  `;
+  // 挂到子程序表之后（如果没子程序表就挂到 flow-body 最后）
+  if (subs && subs.parentNode) subs.parentNode.insertBefore(wrap, subs.nextSibling);
+  else document.getElementById('flow-body')?.appendChild(wrap);
+
+  buildLogEl = document.getElementById('build-log');
+  return buildLogEl;
+}
+
+function _buildLogAppend(html) {
+  const wrap = _buildLogEnsure();
+  wrap.classList.remove('hidden');
+  buildLogEl.insertAdjacentHTML('beforeend', html);
+  buildLogEl.scrollTop = buildLogEl.scrollHeight;
+}
+
+async function buildEpisode() {
+  if (!confirm(`将按 config/剧集/${currentEp}.yaml 重新构建整集：\n\n` +
+               `6 个子程序 + prompt + 三道自检。\n` +
+               `（已生成的图片/配音/视频不会被删除）\n\n继续？`)) return;
+  _buildLogEnsure();
+  buildLogEl.innerHTML = '';
+  buildLogEl.scrollTop = 0;
+
+  // 关掉上一个 source（如果还在跑）
+  if (buildSource) { try { buildSource.close(); } catch(e) {} }
+
+  const url = `/api/${encodeURIComponent(currentEp)}/build/stream`;
+  _buildLogAppend(`<div class="text-blue-300">▶ 连接 ${url} ...</div>`);
+  flashMsg('🏗️ 构建中，实时日志已打开...');
+
+  buildSource = new EventSource(url);
+  let pendingSubFiles = null, pendingSubName = null, pendingSubStart = null;
+
+  buildSource.onmessage = (ev) => {
+    let evt;
+    try { evt = JSON.parse(ev.data); } catch { return; }
+    _renderBuildEvent(evt);
+  };
+  buildSource.addEventListener('end', () => {
+    _buildLogAppend(`<div class="text-slate-500 border-t border-slate-700 pt-1 mt-1">（流结束）</div>`);
+    buildSource.close();
+    buildSource = null;
+  });
+  buildSource.onerror = () => {
+    _buildLogAppend(`<div class="text-red-400">❌ 连接断开</div>`);
+    try { buildSource.close(); } catch(e) {}
+    buildSource = null;
+  };
+}
+
+function _renderBuildEvent(evt) {
+  const t = evt.type;
+  const esc = (s) => String(s || '').replace(/[<>]/g, c => c === '<' ? '＜' : '＞');
+
+  if (t === 'start') {
+    _buildLogAppend(`<div class="text-blue-300">▶ 构建开始《${esc(evt.topic)}》${evt.only ? '（只跑「' + esc(evt.only) + '」）' : ''}</div>`);
+  }
+  else if (t === 'folders') {
+    _buildLogAppend(`<div class="text-slate-400">📁 建好 ${evt.shots} 个镜头文件夹</div>`);
+  }
+  else if (t === 'sub_start') {
+    _buildLogAppend(`<div class="text-yellow-300 pl-1">▶ 子程序 ${evt.seq}/${evt.total}：${esc(evt.name)}</div>`);
+  }
+  else if (t === 'sub_done') {
+    const files = (evt.files || []).map(f => `<span class="text-blue-300">${esc(f)}</span>`).join('、')
+                   || '<span class="text-slate-500">（无文件）</span>';
+    _buildLogAppend(`<div class="text-emerald-400 pl-3">✓ ${esc(evt.name)} → ${files} <span class="text-slate-500">(${evt.dt_ms}ms)</span></div>`);
+  }
+  else if (t === 'prompt_start') {
+    _buildLogAppend(`<div class="text-yellow-300 pl-1">▶ 生成首尾帧 prompt + 视频提示词</div>`);
+  }
+  else if (t === 'prompt_done') {
+    _buildLogAppend(`<div class="text-emerald-400 pl-3">✓ ${evt.total_prompts} 个 prompt/text，${evt.chars} 字符 <span class="text-slate-500">(${evt.dt_ms}ms)</span></div>`);
+  }
+  else if (t === 'guard_start') {
+    _buildLogAppend(`<div class="text-yellow-300 pl-1">▶ 自检：${esc(evt.name)} <span class="text-slate-500">${esc(evt.purpose)}</span></div>`);
+  }
+  else if (t === 'guard_pass') {
+    _buildLogAppend(`<div class="text-emerald-400 pl-3">✓ ${esc(evt.name)} 通过 <span class="text-slate-500">(${evt.dt_ms}ms)</span></div>`);
+  }
+  else if (t === 'guard_fail') {
+    const problems = (evt.problems || []).map(p => `<div class="text-red-300 pl-5">· ${esc(p)}</div>`).join('');
+    _buildLogAppend(`<div class="text-red-400 pl-3">✗ ${esc(evt.name)} 未通过：${problems}</div>`);
+  }
+  else if (t === 'done') {
+    const kb = (evt.total_bytes / 1024).toFixed(1);
+    _buildLogAppend(`<div class="text-emerald-300 mt-2 border-t border-slate-700 pt-2">🎉 《${esc(evt.topic)}》构建完成　共 ${evt.total_files} 个文件，${kb} KB</div>`);
+    flashMsg(`🎉 构建完成《${evt.topic}》：${evt.total_files} 个文件，${kb} KB`);
+    reloadAll();
+    loadFlow();
+  }
+  else if (t === 'error') {
+    _buildLogAppend(`<div class="text-red-400 mt-2 border-t border-slate-700 pt-2">❌ ${esc(evt.message)}</div>`);
+    flashMsg('❌ 构建失败：' + evt.message);
+  }
+}
+
+// 单独跑某个子程序（也走流式，日志面板复用）
+async function buildSub(name) {
+  // 先确保有 currentEp
+  const topic = currentEp;
+  if (!topic) { flashMsg('⚠️ 请先选择一个剧集'); return; }
+  _buildLogEnsure();
+  buildLogEl.innerHTML = '';
+  buildLogEl.scrollTop = 0;
+
+  if (buildSource) { try { buildSource.close(); } catch(e) {} }
+  const url = `/api/${encodeURIComponent(topic)}/build/stream?only=${encodeURIComponent(name)}`;
+  _buildLogAppend(`<div class="text-blue-300">▶ 只构建「${name}」 连接 ${url} ...</div>`);
+  flashMsg(`🏗️ 只构建「${name}」中...`);
+
+  buildSource = new EventSource(url);
+  buildSource.onmessage = (ev) => {
+    let evt; try { evt = JSON.parse(ev.data); } catch { return; }
+    _renderBuildEvent(evt);
+  };
+  buildSource.addEventListener('end', () => {
+    _buildLogAppend(`<div class="text-slate-500 border-t border-slate-700 pt-1 mt-1">（流结束）</div>`);
+    buildSource.close(); buildSource = null;
+  });
+  buildSource.onerror = () => {
+    _buildLogAppend(`<div class="text-red-400">❌ 连接断开</div>`);
+    try { buildSource.close(); } catch(e) {} buildSource = null;
+  };
+}
+
+// 保留旧的 fetch 版本（供非流式场景兜底，比如某些浏览器不支持 EventSource POST）
+async function buildEpisodeFetchFallback() {
+  if (!confirm(`将按 config/剧集/${currentEp}.yaml 重新构建整集：\n\n` +
+               `剧本、台词本、情绪本、三个任务清单、分镜头脚本、每个镜头的 prompt。\n` +
+               `（已生成的图片/配音/视频不会被删除）\n\n继续？`)) return;
+  flashMsg('🏗️ 构建整集中...');
+  const res = await fetch(`/api/${encodeURIComponent(currentEp)}/build`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({})
+  });
+  const d = await res.json();
+  flashMsg(d.msg || d.error || '构建完成');
+  await reloadAll();
+  if (currentTab === 'flow') loadFlow();
+}
+
+// ===== 步骤 5：流式生成配音 + 预览 =====
+let voiceLogEl = null, voiceSource = null;
+
+function _voiceLogEnsure() {
+  if (voiceLogEl) {
+    document.getElementById('voice-log-wrap')?.classList.remove('hidden');
+    return voiceLogEl;
+  }
+  flowJump(5);  // 强制切到步骤 5
+  const wrap = document.createElement('div');
+  wrap.id = 'voice-log-wrap';
+  wrap.className = 'mt-4';
+  wrap.innerHTML = `
+    <div class="flex items-center justify-between mb-2">
+      <h5 class="text-xs font-bold text-orange-300">🎙️ 配音生成日志</h5>
+      <button onclick="document.getElementById('voice-log-wrap').classList.add('hidden')"
+              class="text-[10px] text-slate-400 hover:text-slate-200">✕ 关闭</button>
+    </div>
+    <div id="voice-log" class="bg-slate-900 border border-orange-900 rounded p-3 text-xs font-mono leading-relaxed max-h-[400px] overflow-y-auto"></div>
+  `;
+  const detail = document.getElementById('flow-detail');
+  if (detail) detail.appendChild(wrap);
+  else document.getElementById('flow-body').appendChild(wrap);
+  voiceLogEl = document.getElementById('voice-log');
+  return voiceLogEl;
+}
+
+async function streamVoice() {
+  if (!currentEp) {
+    // 兜底：从下拉或默认里找一集
+    currentEp = (document.getElementById('ep-select')?.value) || '红楼梦';
+  }
+  if (!confirm(`将为《${currentEp}》生成全部配音（edge-tts 免费，每条~5 秒）。\n继续？`)) return;
+  const log = _voiceLogEnsure();
+  log.innerHTML = '';
+  if (voiceSource) { try { voiceSource.close(); } catch(e) {} }
+
+  flashMsg('🎙️ 流式生成配音中...');
+  voiceSource = new EventSource(`/api/${encodeURIComponent(currentEp)}/voice/stream`);
+
+  voiceSource.onmessage = (ev) => {
+    let evt; try { evt = JSON.parse(ev.data); } catch { return; }
+    const esc = (s) => String(s || '').replace(/[<>]/g, c => c === '<' ? '＜' : '＞');
+    const t = evt.type;
+    let html = '';
+    if (t === 'start') html = `<div class="text-blue-300">▶ 开始生成 ${evt.total} 条配音</div>`;
+    else if (t === 'voice_start') {
+      if (evt.skipped) {
+        html = `<div class="text-slate-500 pl-1">· 镜头${evt.seq}/${evt.total} ${esc(evt.shot)}（五人合影无台词，跳过）</div>`;
+      } else {
+        html = `<div class="text-yellow-300 pl-1">▶ 镜头${evt.seq}/${evt.total} ${esc(evt.shot)}：<b>${esc(evt.role)}</b> · ${esc(evt.emotion)} · ${esc(evt['音色'])}<span class="text-slate-500"> [${esc(evt['台词预览'])}]</span></div>`;
+      }
+    }
+    else if (t === 'voice_done') {
+      if (evt.skipped) html = '';
+      else if (evt.error) html = `<div class="text-red-400 pl-3">✗ 镜头${evt.shot} 失败：${esc(evt.error)} <span class="text-slate-500">(${evt.dt_ms}ms)</span></div>`;
+      else html = `<div class="text-emerald-400 pl-3">✓ 镜头${evt.shot}（${esc(evt.role)}）→ ${esc(evt.provider)} · ${evt.duration}s <span class="text-slate-500">(${evt.dt_ms}ms)</span></div>`;
+    }
+    else if (t === 'done') {
+      html = `<div class="text-emerald-300 mt-2 border-t border-slate-700 pt-2">🎉 完成 ${evt.ok}/${evt.total} 条 · 总时长 ${evt.total_duration}s</div>`;
+      flashMsg(`🎉 配音完成 ${evt.ok}/${evt.total} 条，总时长 ${evt.total_duration}s`);
+      loadAndRenderVoicePreview();  // 刷新预览
+    }
+    else if (t === 'error') html = `<div class="text-red-400">❌ ${esc(evt.message)}</div>`;
+    if (html) { log.insertAdjacentHTML('beforeend', html); log.scrollTop = log.scrollHeight; }
+  };
+  voiceSource.addEventListener('end', () => {
+    voiceSource.close(); voiceSource = null;
+  });
+  voiceSource.onerror = () => {
+    try { voiceSource.close(); } catch(e) {} voiceSource = null;
+  };
+}
+
+// ===== config/ 固定配置文件（步骤 1） =====
+async function reloadConfigFiles() {
+  const body = document.getElementById('flow-config-body');
+  if (!body) return;
+  body.innerHTML = '<span class="text-slate-500 text-xs">加载中...</span>';
+  const res = await fetch('/api/config_files');
+  const d = await res.json();
+  const files = d['文件'] || [];
+  // 按顶级目录分组
+  const groups = {};
+  for (const f of files) {
+    const top = f['相对路径'].split('/')[0];
+    if (!groups[top]) groups[top] = [];
+    groups[top].push(f);
+  }
+  // 固定排序：镜头规则 → 机位 → 角色 → 场景 → 引擎 → 剧集
+  const ORDER = ['镜头规则.yaml', '机位.yaml', '角色', '场景', '引擎.yaml', '剧集'];
+  const sortedKeys = Object.keys(groups).sort((a, b) => {
+    const ia = ORDER.indexOf(a);
+    const ib = ORDER.indexOf(b);
+    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+  });
+
+  let html = '';
+  for (const top of sortedKeys) {
+    const list = groups[top];
+    html += `<div class="mb-2 last:mb-0"><div class="text-[10px] text-slate-500 mb-1">📂 ${top}/  (${list.length})</div>`;
+    for (const f of list) {
+      const size = f['字节'] < 1024 ? f['字节']+'B' : (f['字节']/1024).toFixed(1)+'KB';
+      html += `<div class="flex items-center gap-2 bg-slate-800/60 border border-slate-700 rounded p-1.5">
+        <span class="text-base">⚙️</span>
+        <span class="text-[11px] font-mono text-yellow-300 flex-1 truncate" title="${f['完整路径']}">${f['相对路径']}</span>
+        <span class="text-[9px] text-slate-500">${size} · ${f['行数']}行</span>
+        <button onclick="previewConfigFile(${jq(f['相对路径'])})" class="text-[10px] bg-slate-700 hover:bg-slate-600 px-1.5 py-0.5 rounded">👁</button>
+        <button onclick="editConfigFile(${jq(f['相对路径'])})" class="text-[10px] bg-blue-700 hover:bg-blue-600 px-1.5 py-0.5 rounded">✏️</button>
+      </div>`;
+    }
+    html += '</div>';
+  }
+  body.innerHTML = html;
+}
+
+async function previewConfigFile(path) {
+  const res = await fetch(`/api/config/read?path=${encodeURIComponent(path)}`);
+  const d = await res.json();
+  if (!d.ok) { flashMsg('❌ ' + (d.error || '读取失败')); return; }
+  const content = d.content;
+  const esc = (s) => String(s || '').replace(/[<>]/g, c => c === '<' ? '＜' : '＞');
+  const modal = document.createElement('div');
+  modal.className = 'modal-dialog';
+  modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.8);z-index:10000;display:flex;align-items:center;justify-content:center;';
+  modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+  modal.innerHTML = `
+    <div class="bg-slate-800 border border-yellow-500 rounded-lg p-4 w-[min(900px,95vw)] h-[min(85vh,700px)] flex flex-col" style="border-radius:12px">
+      <div class="flex items-center justify-between mb-2">
+        <h5 class="font-bold text-yellow-300 text-sm">👁 config/${esc(path)}</h5>
+        <div class="flex items-center gap-2">
+          <span class="text-[10px] text-slate-500">${new Blob([content]).size} bytes</span>
+          <button onclick="this.closest('.modal-dialog').remove()" class="text-slate-400 hover:text-white">✕</button>
+        </div>
+      </div>
+      <pre class="flex-1 bg-slate-900 border border-slate-700 rounded p-3 text-[12px] text-slate-200 font-mono whitespace-pre-wrap overflow-auto leading-relaxed">${esc(content)}</pre>
+    </div>`;
+  document.body.appendChild(modal);
+}
+
+async function editConfigFile(path) {
+  const res = await fetch(`/api/config/read?path=${encodeURIComponent(path)}`);
+  const d = await res.json();
+  if (!d.ok) { flashMsg('❌ ' + (d.error || '读取失败')); return; }
+
+  const content = d.content;
+  const esc = (s) => String(s || '').replace(/"/g, '&quot;');
+  const modal = document.createElement('div');
+  modal.className = 'modal-dialog';
+  modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:10000;display:flex;align-items:center;justify-content:center;';
+  modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+  modal.innerHTML = `
+    <div class="bg-slate-800 border border-red-500 rounded-lg p-4 w-[min(1000px,95vw)] h-[min(90vh,750px)] flex flex-col" style="border-radius:12px">
+      <div class="flex items-center justify-between mb-2">
+        <h5 class="font-bold text-red-300 text-sm">⚠️ config/${esc(path)}（改了所有集都生效）</h5>
+        <div class="flex items-center gap-2">
+          <span class="text-[10px] text-slate-500" id="edit-cfg-stats">就绪 · ${new Blob([content]).size} bytes</span>
+          <button onclick="this.closest('.modal-dialog').remove()" class="text-slate-400 hover:text-white">✕</button>
+        </div>
+      </div>
+      <textarea id="edit-cfg-text" class="flex-1 bg-slate-900 border border-slate-600 rounded p-3 text-[12px] font-mono text-slate-200 resize-none leading-relaxed" spellcheck="false">${esc(content)}</textarea>
+      <div class="flex gap-2 mt-3 justify-end items-center">
+        <button onclick="this.closest('.modal-dialog').remove()" class="bg-slate-700 hover:bg-slate-600 px-4 py-1.5 rounded text-sm">取消</button>
+        <button onclick="saveConfigFile(${jq(path)})" class="bg-red-600 hover:bg-red-700 px-4 py-1.5 rounded text-sm font-bold">💾 保存到 config/</button>
+      </div>
+      <div id="edit-cfg-msg" class="mt-2 text-xs"></div>
+    </div>`;
+  document.body.appendChild(modal);
+
+  setTimeout(() => {
+    const ta = document.getElementById('edit-cfg-text');
+    ta?.addEventListener('input', () => {
+      const b = new Blob([ta.value]).size;
+      document.getElementById('edit-cfg-stats').textContent = `编辑中 · ${b} bytes`;
+    });
+    ta?.focus();
+  }, 20);
+}
+
+async function saveConfigFile(path) {
+  const ta = document.getElementById('edit-cfg-text');
+  const msg = document.getElementById('edit-cfg-msg');
+  const content = ta.value;
+  msg.className = 'mt-2 text-xs text-slate-400';
+  msg.textContent = '保存中...';
+  const res = await fetch(`/api/config/write`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({path, content})
+  });
+  const d = await res.json();
+  if (d.error) {
+    msg.className = 'mt-2 text-xs text-red-400';
+    msg.textContent = '❌ ' + d.error;
+  } else {
+    const bytes = new Blob([content]).size;
+    msg.className = 'mt-2 text-xs text-emerald-400';
+    msg.textContent = `✅ 已保存 config/${path} → ${bytes} bytes（改了所有集都生效 ⚠️）`;
+    flashMsg(`✅ config/${path} 已保存`);
+    reloadConfigFiles();
+  }
+}
+
+
+// ===== 步骤 4：构建产物文件列表 + 预览/编辑 =====
+async function reloadBuildFiles() {
+  const body = document.getElementById('flow-files-body');
+  if (!body) return;
+  body.innerHTML = '<span class="text-slate-500 text-xs">加载中...</span>';
+  const res = await fetch(`/api/${encodeURIComponent(currentEp)}/build_files`);
+  const d = await res.json();
+  const files = d['文件'] || [];
+  const ICONS = {md: '📄', txt: '📝', yaml: '⚙️'};
+  const TYPE_COLOR = {md: 'text-blue-300', txt: 'text-green-300', yaml: 'text-yellow-300'};
+  const rows = files.map(f => {
+    const icon = ICONS[f['类型']] || '📄';
+    const color = TYPE_COLOR[f['类型']] || 'text-slate-300';
+    const ok = f['存在'];
+    const size = f['字节'] > 0 ? (f['字节'] < 1024 ? f['字节']+'B' : (f['字节']/1024).toFixed(1)+'KB') : '—';
+    return `<div class="flex items-center gap-2 bg-slate-800/60 border border-slate-700 rounded p-2 ${ok ? '' : 'opacity-50'}">
+      <span class="text-lg">${icon}</span>
+      <span class="text-xs font-mono ${color} flex-1 truncate" title="${f['完整路径']}">${f['相对路径']}</span>
+      ${ok
+        ? `<span class="text-[10px] text-slate-500">${size} · ${f['行数']}行</span>
+           <button onclick="previewBuildFile(${jq(f['相对路径'])})" class="text-[10px] bg-slate-700 hover:bg-slate-600 px-2 py-0.5 rounded">👁 预览</button>
+           <button onclick="editBuildFile(${jq(f['相对路径'])})" class="text-[10px] bg-blue-700 hover:bg-blue-600 px-2 py-0.5 rounded">✏️ 编辑</button>`
+        : `<span class="text-[10px] text-slate-600 italic">（待构建）</span>`}
+    </div>`;
+  }).join('');
+  body.innerHTML = rows;
+}
+
+async function previewBuildFile(path) {
+  const res = await fetch(`/api/${encodeURIComponent(currentEp)}/file/read?path=${encodeURIComponent(path)}`);
+  const d = await res.json();
+  if (d.error || !d.content) { flashMsg('❌ ' + (d.error || '读取失败')); return; }
+  const content = d.content;
+  const esc = (s) => String(s || '').replace(/[<>]/g, c => c === '<' ? '＜' : '＞');
+  const modal = document.createElement('div');
+  modal.className = 'modal-dialog';
+  modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.8);z-index:10000;display:flex;align-items:center;justify-content:center;';
+  modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+  modal.innerHTML = `
+    <div class="bg-slate-800 border border-slate-500 rounded-lg p-4 w-[min(900px,95vw)] h-[min(85vh,700px)] flex flex-col" style="border-radius:12px">
+      <div class="flex items-center justify-between mb-2">
+        <h5 class="font-bold text-cyan-300 text-sm">👁 预览 · ${esc(path)}</h5>
+        <div class="flex items-center gap-2">
+          <span class="text-[10px] text-slate-500">${new Blob([content]).size} bytes</span>
+          <button onclick="this.closest('.modal-dialog').remove()" class="text-slate-400 hover:text-white">✕</button>
+        </div>
+      </div>
+      <pre class="flex-1 bg-slate-900 border border-slate-700 rounded p-3 text-[12px] text-slate-200 font-mono whitespace-pre-wrap overflow-auto leading-relaxed">${esc(content)}</pre>
+    </div>`;
+  document.body.appendChild(modal);
+}
+
+async function editBuildFile(path) {
+  const res = await fetch(`/api/${encodeURIComponent(currentEp)}/file/read?path=${encodeURIComponent(path)}`);
+  const d = await res.json();
+  if (d.error || !d.content) { flashMsg('❌ ' + (d.error || '读取失败')); return; }
+
+  const content = d.content;
+  const esc = (s) => String(s || '').replace(/"/g, '&quot;');
+  const modal = document.createElement('div');
+  modal.className = 'modal-dialog';
+  modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:10000;display:flex;align-items:center;justify-content:center;';
+  modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+  modal.innerHTML = `
+    <div class="bg-slate-800 border border-blue-500 rounded-lg p-4 w-[min(1000px,95vw)] h-[min(90vh,750px)] flex flex-col" style="border-radius:12px">
+      <div class="flex items-center justify-between mb-2">
+        <h5 class="font-bold text-blue-300 text-sm">✏️ 编辑 · ${esc(path)}</h5>
+        <div class="flex items-center gap-2">
+          <span class="text-[10px] text-slate-500" id="edit-build-stats">就绪 · ${new Blob([content]).size} bytes</span>
+          <button onclick="this.closest('.modal-dialog').remove()" class="text-slate-400 hover:text-white">✕</button>
+        </div>
+      </div>
+      <textarea id="edit-build-text" class="flex-1 bg-slate-900 border border-slate-600 rounded p-3 text-[12px] font-mono text-slate-200 resize-none leading-relaxed" spellcheck="false">${esc(content)}</textarea>
+      <div class="flex gap-2 mt-3 justify-end items-center">
+        <button onclick="this.closest('.modal-dialog').remove()" class="bg-slate-700 hover:bg-slate-600 px-4 py-1.5 rounded text-sm">取消</button>
+        <button onclick="saveBuildFile(${jq(path)})" class="bg-emerald-600 hover:bg-emerald-700 px-4 py-1.5 rounded text-sm font-bold">💾 保存到磁盘</button>
+      </div>
+      <div id="edit-build-msg" class="mt-2 text-xs"></div>
+    </div>`;
+  document.body.appendChild(modal);
+
+  setTimeout(() => {
+    const ta = document.getElementById('edit-build-text');
+    ta?.addEventListener('input', () => {
+      const b = new Blob([ta.value]).size;
+      document.getElementById('edit-build-stats').textContent = `编辑中 · ${b} bytes`;
+    });
+    ta?.focus();
+  }, 20);
+}
+
+async function saveBuildFile(path) {
+  const ta = document.getElementById('edit-build-text');
+  const msg = document.getElementById('edit-build-msg');
+  const content = ta.value;
+  msg.className = 'mt-2 text-xs text-slate-400';
+  msg.textContent = '保存中...';
+  const res = await fetch(`/api/${encodeURIComponent(currentEp)}/file/write`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({path, content})
+  });
+  const d = await res.json();
+  // 老后端只返回 {"ok": true} 或 {"error": "..."}
+  if (d.error) {
+    msg.className = 'mt-2 text-xs text-red-400';
+    msg.textContent = '❌ ' + d.error;
+  } else {
+    const bytes = new Blob([content]).size;
+    msg.className = 'mt-2 text-xs text-emerald-400';
+    msg.textContent = `✅ 已保存 ${path} → ${bytes} bytes（磁盘文件已更新）`;
+    flashMsg(`✅ ${path} 已保存`);
+    reloadBuildFiles();
+  }
+}
+
+
+// ===== 产物预览 =====
+async function loadAssets() {
+  const res = await fetch(`/api/${encodeURIComponent(currentEp)}/assets`);
+  if (!res.ok) return {镜头: []};
+  return res.json();
+}
+
+// --- 步骤 5：配音预览（醒目卡片式 + 大图标播放）---
+async function loadAndRenderVoicePreview() {
+  const host = document.getElementById('step5-voice-preview');
+  if (!host) return;
+  host.innerHTML = '<span class="text-slate-500 text-xs">加载中...</span>';
+  const d = await loadAssets();
+  const shots = d['镜头'] || [];
+  const withRole = shots.filter(s => s['说话人']);
+  const ok = shots.filter(s => s['已生成_配音']).length;
+
+  // 配音时长清单（如果有，补充每条的时长和音色）
+  let durationMap = {};
+  try {
+    const res = await fetch(`/files/${encodeURIComponent(currentEp)}/剧本/配音时长.json`);
+    if (res.ok) {
+      const raw = await res.json();
+      for (const r of raw) {
+        if (r.file) durationMap[r.file] = r;
+      }
+    }
+  } catch(e) {}
+
+  host.innerHTML = `
+    <div class="flex items-center justify-between mb-2">
+      <span class="text-xs text-slate-400">🎙️ 配音卡片：<span class="text-emerald-400 font-bold">${ok}</span>/${withRole.length} 已生成</span>
+      ${ok > 0 ? `<div class="flex gap-1.5">
+        <button onclick="playAllVoice()" class="text-[10px] bg-blue-700 hover:bg-blue-600 px-2 py-0.5 rounded">▶ 连播全部</button>
+        <button onclick="stopAllVoice()" class="text-[10px] bg-slate-700 hover:bg-slate-600 px-2 py-0.5 rounded">⏸ 全部停</button>
+      </div>` : ''}
+    </div>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5"></div>`;
+  const grid = host.querySelector('.grid');
+
+  for (const s of withRole) {
+    const fileKey = `${s['文件夹']}/配音.wav`;
+    const meta = durationMap[fileKey] || {};
+    const hasAudio = !!s['配音'];
+    const duration = meta['duration'] ? meta['duration'].toFixed(1) + 's' : (hasAudio ? '?' : '—');
+    const speakerColorClass = getSpeakerColorClass(s['说话人']);
+
+    const card = `
+      <div class="voice-card bg-slate-800 border ${hasAudio ? 'border-slate-600 hover:border-blue-500' : 'border-slate-800'} rounded-lg p-3 transition-all">
+        <div class="flex items-center gap-2 mb-2">
+          <span class="text-[10px] text-slate-500 font-mono">#${s['镜头']}</span>
+          <span class="${speakerColorClass} text-xs font-bold">${s['说话人']}</span>
+          ${s['情绪'] ? `<span class="text-[10px] text-yellow-300 bg-yellow-900/40 px-1.5 py-0.5 rounded">${s['情绪']}</span>` : ''}
+          ${meta['音色'] ? `<span class="text-[9px] text-slate-500 truncate max-w-[80px]" title="${meta['音色']}">${meta['音色']}</span>` : ''}
+          <span class="flex-1"></span>
+          <span class="text-[10px] text-slate-500">⏱ ${duration}</span>
+          <span class="${hasAudio ? 'text-green-400' : 'text-slate-600'} text-xs">${hasAudio ? '●' : '○'}</span>
+        </div>
+
+        ${hasAudio
+          ? `<div class="flex items-center gap-2">
+              <button onclick="toggleVoice(${jq(s['文件夹'])}, this)"
+                      class="w-9 h-9 rounded-full bg-blue-600 hover:bg-blue-500 active:bg-blue-700 flex items-center justify-center text-white font-bold transition-all hover:scale-110 shrink-0 shadow-lg shadow-blue-900/50">
+                ▶
+              </button>
+              <div class="flex-1 min-w-0">
+                <audio preload="metadata" id="voice-${jq(s['文件夹'])}" src="${s['配音']}"
+                       style="position:absolute;left:-9999px;top:-9999px;width:0;height:0"></audio>
+                <div class="voice-progress h-1.5 bg-slate-700 rounded overflow-hidden cursor-pointer" onclick="seekVoice(${jq(s['文件夹'])}, event)">
+                  <div class="voice-bar h-full bg-gradient-to-r from-blue-500 to-emerald-400 w-0 transition-all"></div>
+                </div>
+                <div class="flex justify-between text-[9px] text-slate-500 mt-1 font-mono">
+                  <span class="voice-cur">0:00</span>
+                  <span class="voice-total">0:00</span>
+                </div>
+              </div>
+            </div>`
+          : `<div class="text-[10px] text-slate-600 italic py-2">（还没生成 · 点上面「▶ 流式生成全部配音」或单条「🔄 重跑这条」）</div>`
+        }
+
+        <details class="mt-2">
+          <summary class="cursor-pointer text-[10px] text-slate-400 hover:text-slate-200 select-none">📖 台词内容</summary>
+          <div class="mt-1 p-2 bg-slate-900 rounded text-[11px] text-slate-300 leading-relaxed whitespace-pre-wrap font-mono max-h-28 overflow-y-auto">${escapeHtml(s['台词原文'] || '（无台词）')}</div>
+        </details>
+
+        <div class="flex gap-1.5 mt-2">
+          <button onclick="editShotLine(${s['镜头']}, ${jq(s['shot_key'])}, ${jq(s['台词原文'])})"
+                  class="text-[10px] bg-slate-700 hover:bg-slate-600 px-2 py-0.5 rounded">✏️ 改台词</button>
+          <button onclick="rerunVoiceOne(${jq(s['文件夹'])}, ${s['镜头']})"
+                  class="text-[10px] bg-orange-700 hover:bg-orange-600 px-2 py-0.5 rounded">🔄 重跑这条</button>
+        </div>
+      </div>`;
+    grid.insertAdjacentHTML('beforeend', card);
+
+    // 绑定播放进度事件
+    if (hasAudio) {
+      const audio = document.getElementById(`voice-${s['文件夹']}`);
+      if (audio) {
+        audio.addEventListener('timeupdate', () => {
+          const card = audio.closest('.voice-card');
+          const bar = card?.querySelector('.voice-bar');
+          const cur = card?.querySelector('.voice-cur');
+          if (bar && audio.duration) bar.style.width = (audio.currentTime / audio.duration * 100) + '%';
+          if (cur) cur.textContent = fmtTime(audio.currentTime);
+        });
+        audio.addEventListener('loadedmetadata', () => {
+          const total = audio.closest('.voice-card')?.querySelector('.voice-total');
+          if (total) total.textContent = fmtTime(audio.duration);
+        });
+        audio.addEventListener('ended', () => {
+          const btn = audio.closest('.voice-card')?.querySelector('button[onclick^="toggleVoice"]');
+          if (btn) btn.textContent = '▶';
+        });
+      }
+    }
+  }
+}
+
+// ===== 配音播放工具函数 =====
+function fmtTime(sec) {
+  if (!sec || isNaN(sec)) return '0:00';
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m}:${s.toString().padStart(2,'0')}`;
+}
+
+// 说话人配色：每个角色固定一个颜色（哈希到 palette）
+function getSpeakerColorClass(name) {
+  if (!name) return 'text-slate-300';
+  const palette = [
+    'text-red-300', 'text-blue-300', 'text-green-300', 'text-yellow-300',
+    'text-purple-300', 'text-pink-300', 'text-cyan-300', 'text-orange-300',
+  ];
+  let h = 0;
+  for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return palette[h % palette.length];
+}
+
+// 单条播放（互斥：播新的时自动停其他）
+function toggleVoice(folder, btn) {
+  const audio = document.getElementById(`voice-${folder}`);
+  if (!audio) return;
+  // 停所有其他
+  document.querySelectorAll('.voice-card audio').forEach(a => {
+    if (a.id !== `voice-${folder}`) {
+      try { a.pause(); } catch(e) {}
+      const other = a.closest('.voice-card')?.querySelector('button[onclick^="toggleVoice"]');
+      if (other && other !== btn) other.textContent = '▶';
+    }
+  });
+  if (audio.paused) {
+    const p = audio.play();
+    if (p && p.catch) p.catch(err => {
+      btn.textContent = '▶';
+      flashMsg('❌ 播放失败：' + (err.message || err));
+      console.error('audio play error:', err);
+    });
+    btn.textContent = '⏸';
+  } else {
+    audio.pause();
+    btn.textContent = '▶';
+  }
+}
+
+// 点击进度条跳转
+function seekVoice(folder, ev) {
+  const audio = document.getElementById(`voice-${folder}`);
+  if (!audio || !audio.duration) return;
+  const rect = ev.currentTarget.getBoundingClientRect();
+  const pct = (ev.clientX - rect.left) / rect.width;
+  audio.currentTime = pct * audio.duration;
+}
+
+// 连播全部（按顺序一条播完自动下一条）
+async function playAllVoice() {
+  const cards = document.querySelectorAll('.voice-card audio');
+  if (!cards.length) return;
+  stopAllVoice();
+  flashMsg('▶ 开始连播全部配音...');
+  for (const a of cards) {
+    if (!a.src) continue;
+    const btn = a.closest('.voice-card')?.querySelector('button[onclick^="toggleVoice"]');
+    btn && (btn.textContent = '⏸');
+    a.play();
+    await new Promise(res => {
+      if (a.ended || a.paused) { res(); return; }
+      const onEnd = () => { a.removeEventListener('ended', onEnd); res(); };
+      const onPause = () => { a.removeEventListener('pause', onPause); res(); };
+      a.addEventListener('ended', onEnd);
+      a.addEventListener('pause', onPause);
+    });
+    btn && (btn.textContent = '▶');
+  }
+  flashMsg('✅ 连播完成');
+}
+function stopAllVoice() {
+  document.querySelectorAll('.voice-card audio').forEach(a => a.pause());
+  document.querySelectorAll('.voice-card button[onclick^="toggleVoice"]').forEach(b => b.textContent = '▶');
+}
+
+// 编辑台词弹窗
+function editShotLine(shotNum, shotKey, currentText) {
+  const esc = (s) => String(s || '').replace(/"/g, '&quot;');
+  const modal = document.createElement('div');
+  modal.className = 'modal-dialog';
+  modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:10000;display:flex;align-items:center;justify-content:center;';
+  modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+  modal.innerHTML = `
+    <div class="bg-slate-800 border border-slate-500 rounded-lg p-4 w-[min(720px,90vw)] max-h-[85vh] flex flex-col" style="border-radius:12px">
+      <div class="flex items-center justify-between mb-2">
+        <h5 class="font-bold text-blue-300">✏️ 改台词 · ${shotKey}（镜头${shotNum}）</h5>
+        <button onclick="this.closest('.modal-dialog').remove()" class="text-slate-400 hover:text-white">✕</button>
+      </div>
+      <p class="text-[11px] text-slate-400 mb-2">修改下面的台词 → 点「💾 保存到台词本」→ 回到步骤 5 点「🔄 只重跑这条」（或「▶ 流式生成全部配音」）重生成。</p>
+      <textarea id="edit-line-text" rows="12" class="flex-1 bg-slate-900 border border-slate-600 rounded p-2 text-sm font-mono text-slate-200 resize-none" placeholder="在这里写台词...">${esc(currentText)}</textarea>
+      <div class="flex gap-2 mt-3 justify-end">
+        <button onclick="this.closest('.modal-dialog').remove()" class="bg-slate-700 hover:bg-slate-600 px-4 py-1.5 rounded text-sm">取消</button>
+        <button onclick="saveShotLine(${shotNum}, ${jq(shotKey)})" class="bg-emerald-600 hover:bg-emerald-700 px-4 py-1.5 rounded text-sm font-bold">💾 保存到台词本</button>
+      </div>
+      <div id="edit-line-msg" class="mt-2 text-xs"></div>
+    </div>`;
+  document.body.appendChild(modal);
+  // 自动聚焦到末尾
+  setTimeout(() => {
+    const ta = document.getElementById('edit-line-text');
+    ta?.focus();
+    ta && (ta.selectionStart = ta.selectionEnd = ta.value.length);
+  }, 20);
+}
+
+async function saveShotLine(shotNum, shotKey) {
+  const text = document.getElementById('edit-line-text').value;
+  const msg = document.getElementById('edit-line-msg');
+  msg.className = 'mt-2 text-xs text-slate-400';
+  msg.textContent = '保存中...';
+  const res = await fetch(`/api/${encodeURIComponent(currentEp)}/lines/save`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({shot: shotKey, text})
+  });
+  const d = await res.json();
+  if (d.ok) {
+    msg.className = 'mt-2 text-xs text-emerald-400';
+    msg.textContent = `✅ 已保存 ${shotKey} → 台词本 + 镜头文件夹/台词.txt 已同步更新（${d['字节']} 字节）。现在可以「🔄 只重跑这条」。`;
+    flashMsg(`✅ 台词已保存：${shotKey}`);
+  } else {
+    msg.className = 'mt-2 text-xs text-red-400';
+    msg.textContent = '❌ ' + (d.error || '保存失败');
+  }
+}
+
+// 单条重跑配音（走 /voice/stream?folder=xxx）
+async function rerunVoiceOne(folder, shotNum) {
+  if (!confirm(`重跑镜头 ${shotNum}（${folder}）的配音？\n（会覆盖现有配音.wav）`)) return;
+
+  // 复用 step 5 的 voice log panel
+  const log = _voiceLogEnsure();
+  log.innerHTML = `<div class="text-blue-300">▶ 只重跑镜头 ${shotNum}（${folder}）</div>`;
+  log.scrollTop = log.scrollHeight;
+
+  if (voiceSource) { try { voiceSource.close(); } catch(e) {} }
+  voiceSource = new EventSource(
+    `/api/${encodeURIComponent(currentEp)}/voice/stream?folder=${encodeURIComponent(folder)}`);
+
+  voiceSource.onmessage = (ev) => {
+    let evt; try { evt = JSON.parse(ev.data); } catch { return; }
+    const esc = (s) => String(s || '').replace(/[<>]/g, c => c === '<' ? '＜' : '＞');
+    let html = '';
+    if (evt.type === 'start') html = `<div class="text-blue-300">▶ 单镜头流式 ${evt.total} 条中的 ${folder}</div>`;
+    else if (evt.type === 'voice_start' && !evt.skipped)
+      html = `<div class="text-yellow-300 pl-1">▶ 镜头${evt.seq}：<b>${esc(evt.role)}</b> · ${esc(evt.emotion)} · ${esc(evt['音色'])}</div>`;
+    else if (evt.type === 'voice_done' && !evt.skipped) {
+      if (evt.error)
+        html = `<div class="text-red-400 pl-3">✗ 失败：${esc(evt.error)} <span class="text-slate-500">(${evt.dt_ms}ms)</span></div>`;
+      else
+        html = `<div class="text-emerald-400 pl-3">✓ ${esc(evt.role)} → ${esc(evt.provider)} · ${evt.duration}s <span class="text-slate-500">(${evt.dt_ms}ms)</span></div>`;
+    }
+    else if (evt.type === 'done') {
+      html = `<div class="text-emerald-300 mt-2 border-t border-slate-700 pt-2">🎉 完成</div>`;
+      flashMsg(`🎉 单镜头重跑完成`);
+      loadAndRenderVoicePreview();
+    }
+    else if (evt.type === 'error') html = `<div class="text-red-400">❌ ${esc(evt.message)}</div>`;
+    if (html) { log.insertAdjacentHTML('beforeend', html); log.scrollTop = log.scrollHeight; }
+  };
+  voiceSource.addEventListener('end', () => { voiceSource.close(); voiceSource = null; });
+  voiceSource.onerror = () => { try { voiceSource.close(); } catch(e) {} voiceSource = null; };
+}
+
+// --- 步骤 7：首尾帧预览（含上传替换 + 改 prompt）---
+async function loadAndRenderFramePreview() {
+  const host = document.getElementById('step7-frame-preview');
+  if (!host) return;
+  host.innerHTML = '<span class="text-slate-500 text-xs">加载中...</span>';
+  const d = await loadAssets();
+  const shots = d['镜头'] || [];
+
+  host.innerHTML = '<div class="text-xs text-slate-400 mb-2">🖼️ 首尾帧预览（点击图片放大；可上传替换、改 prompt）</div><div class="space-y-3"></div>';
+  const wrap = host.querySelector('.space-y-3');
+
+  let anyFrame = false;
+  for (const s of shots) {
+    if (s['已生成_首帧'] || s['已生成_尾帧']) anyFrame = true;
+    const shotRow = `
+      <div class="bg-slate-800 border border-slate-700 rounded p-3">
+        <div class="flex items-center gap-2 mb-2">
+          <span class="text-[11px] text-slate-500 font-mono w-12">#${s['镜头']}</span>
+          <span class="text-xs text-blue-300 font-bold">${s['说话人'] || '五人'}</span>
+          <span class="text-[10px] text-slate-400">· ${s['景别'] || ''}</span>
+          <span class="flex-1"></span>
+          <button onclick="editPrompt(${jq(s['文件夹'])}, ${jq(s['shot_key'])}, '首帧')"
+                  class="text-[10px] bg-blue-900 hover:bg-blue-800 px-2 py-0.5 rounded">✏️ 改首帧 prompt</button>
+          <button onclick="editPrompt(${jq(s['文件夹'])}, ${jq(s['shot_key'])}, '尾帧')"
+                  class="text-[10px] bg-purple-900 hover:bg-purple-800 px-2 py-0.5 rounded">✏️ 改尾帧 prompt</button>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div class="relative">
+            <div class="aspect-video bg-slate-900 border border-slate-700 rounded overflow-hidden cursor-pointer"
+                 onclick="${s['首帧'] ? `openLightbox('${s['首帧']}')` : ''}">
+              ${s['首帧']
+                ? `<img src="${s['首帧']}" class="w-full h-full object-cover" loading="lazy">`
+                : `<div class="w-full h-full flex items-center justify-center text-[10px] text-slate-600">首帧 待生成</div>`}
+            </div>
+            <label class="absolute top-1 right-1 text-[10px] bg-black/70 hover:bg-black/90 text-white px-1.5 py-0.5 rounded cursor-pointer" title="上传替换首帧">
+              上传替换
+              <input type="file" accept="image/*" class="hidden" onchange="uploadMedia(${jq(s['文件夹'])}, '首帧', this)">
+            </label>
+          </div>
+          <div class="relative">
+            <div class="aspect-video bg-slate-900 border border-slate-700 rounded overflow-hidden cursor-pointer"
+                 onclick="${s['尾帧'] ? `openLightbox('${s['尾帧']}')` : ''}">
+              ${s['尾帧']
+                ? `<img src="${s['尾帧']}" class="w-full h-full object-cover" loading="lazy">`
+                : `<div class="w-full h-full flex items-center justify-center text-[10px] text-slate-600">尾帧 待生成</div>`}
+            </div>
+            <label class="absolute top-1 right-1 text-[10px] bg-black/70 hover:bg-black/90 text-white px-1.5 py-0.5 rounded cursor-pointer" title="上传替换尾帧">
+              上传替换
+              <input type="file" accept="image/*" class="hidden" onchange="uploadMedia(${jq(s['文件夹'])}, '尾帧', this)">
+            </label>
+          </div>
+        </div>
+      </div>`;
+    wrap.insertAdjacentHTML('beforeend', shotRow);
+  }
+  if (!anyFrame) {
+    host.innerHTML = '<div class="text-slate-500 text-xs py-2">（还没生成任何首尾帧；生成后可在这里直接替换 / 改 prompt）</div>';
+  }
+}
+
+// 编辑 prompt 弹窗
+function editPrompt(folder, shotKey, kind) {
+  // 重新拉一次 assets 接口拿当前 prompt 文本
+  fetch(`/api/${encodeURIComponent(currentEp)}/assets`)
+    .then(r => r.json())
+    .then(d => {
+      const s = (d['镜头'] || []).find(x => x['文件夹'] === folder);
+      if (!s) { flashMsg('⚠️ 找不到镜头 ' + folder); return; }
+      const keyMap = {'首帧': '首帧_prompt', '尾帧': '尾帧_prompt', '视频提示词': '视频_prompt'};
+      const current = s[keyMap[kind]] || '';
+      _promptModal(folder, shotKey, kind, current);
+    });
+}
+
+function _promptModal(folder, shotKey, kind, current) {
+  const esc = (s) => String(s || '').replace(/"/g, '&quot;');
+  const modal = document.createElement('div');
+  modal.className = 'modal-dialog';
+  modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:10000;display:flex;align-items:center;justify-content:center;';
+  modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+  modal.innerHTML = `
+    <div class="bg-slate-800 border border-slate-500 rounded-lg p-4 w-[min(800px,90vw)] max-h-[85vh] flex flex-col" style="border-radius:12px">
+      <div class="flex items-center justify-between mb-2">
+        <h5 class="font-bold text-cyan-300">✏️ 改 ${kind} prompt · ${shotKey} / ${folder}</h5>
+        <button onclick="this.closest('.modal-dialog').remove()" class="text-slate-400 hover:text-white">✕</button>
+      </div>
+      <p class="text-[11px] text-slate-400 mb-2">改完存回 <code class="text-blue-400">${folder}/${kind}.txt</code>（GenerateImage 下次用的时候就是新版）</p>
+      <textarea id="edit-prompt-text" rows="16" class="flex-1 bg-slate-900 border border-slate-600 rounded p-2 text-[12px] font-mono text-slate-200 resize-none">${esc(current)}</textarea>
+      <div class="flex gap-2 mt-3 justify-end">
+        <button onclick="this.closest('.modal-dialog').remove()" class="bg-slate-700 hover:bg-slate-600 px-4 py-1.5 rounded text-sm">取消</button>
+        <button onclick="_savePrompt(${jq(folder)}, ${jq(kind)})" class="bg-cyan-600 hover:bg-cyan-700 px-4 py-1.5 rounded text-sm font-bold">💾 保存</button>
+      </div>
+      <div id="edit-prompt-msg" class="mt-2 text-xs"></div>
+    </div>`;
+  document.body.appendChild(modal);
+  setTimeout(() => { const ta = document.getElementById('edit-prompt-text'); ta?.focus(); }, 20);
+}
+
+async function _savePrompt(folder, kind) {
+  const text = document.getElementById('edit-prompt-text').value;
+  const msg = document.getElementById('edit-prompt-msg');
+  msg.className = 'mt-2 text-xs text-slate-400';
+  msg.textContent = '保存中...';
+  const res = await fetch(`/api/${encodeURIComponent(currentEp)}/prompt/save`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({folder, kind, text})
+  });
+  const d = await res.json();
+  if (d.ok) {
+    msg.className = 'mt-2 text-xs text-emerald-400';
+    msg.textContent = `✅ 已保存 → ${d['文件']}（${d['字节']} 字节）`;
+    flashMsg(`✅ ${kind} prompt 已保存`);
+  } else {
+    msg.className = 'mt-2 text-xs text-red-400';
+    msg.textContent = '❌ ' + (d.error || '保存失败');
+  }
+}
+
+// 上传替换图片/音频/视频
+async function uploadMedia(folder, kind, input) {
+  const file = input.files?.[0];
+  if (!file) return;
+  const form = new FormData();
+  form.append('folder', folder);
+  form.append('kind', kind);
+  form.append('file', file);
+  flashMsg(`📤 上传 ${kind} 中...`);
+  const res = await fetch(`/api/${encodeURIComponent(currentEp)}/files/upload`, {
+    method: 'POST', body: form
+  });
+  const d = await res.json();
+  if (d.ok) {
+    flashMsg(`✅ ${kind} 已替换 → ${d['文件']}（${d['字节']} 字节）`);
+    // 刷新预览（清缓存 trick：加 ?t=timestamp）
+    await reloadAll();
+    loadAndRenderFramePreview();
+    loadAndRenderVoicePreview();
+    loadAndRenderVideoPreview();
+  } else {
+    flashMsg('❌ ' + (d.error || '上传失败'));
+  }
+}
+
+// --- 步骤 8：视频预览（含上传替换）---
+async function loadAndRenderVideoPreview() {
+  const host = document.getElementById('step8-video-preview');
+  if (!host) return;
+  host.innerHTML = '<span class="text-slate-500 text-xs">加载中...</span>';
+  const d = await loadAssets();
+  const shots = d['镜头'] || [];
+  const withVideo = shots.filter(s => s['视频']);
+  host.innerHTML = `<div class="text-xs text-slate-400 mb-2">🎬 镜头视频：${withVideo.length}/${shots.length} 条已生成</div>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>`;
+  const grid = host.querySelector('.grid');
+  for (const s of shots) {
+    let body;
+    if (s['视频']) {
+      body = `
+        <video controls preload="metadata" class="w-full rounded bg-slate-900" src="${s['视频']}"></video>`;
+    } else {
+      body = `<div class="aspect-video bg-slate-900 border border-dashed border-slate-700 rounded flex items-center justify-center text-[10px] text-slate-500">（待生成 · 可上传替换）</div>`;
+    }
+    grid.insertAdjacentHTML('beforeend', `
+      <div class="bg-slate-800 border border-slate-600 rounded p-2">
+        ${body}
+        <div class="flex items-center gap-2 mt-2">
+          <span class="text-[10px] text-slate-500 font-mono">#${s['镜头']}</span>
+          <span class="text-xs text-blue-300">${s['说话人'] || '五人'}</span>
+          <label class="ml-auto text-[10px] bg-slate-700 hover:bg-slate-600 px-2 py-0.5 rounded cursor-pointer">
+            ${s['视频'] ? '📤 替换' : '📤 上传'}
+            <input type="file" accept="video/*" class="hidden" onchange="uploadMedia(${jq(s['文件夹'])}, '视频', this)">
+          </label>
+        </div>
+      </div>`);
+  }
+}
+
+// 简易 lightbox（点击图片放大）
+function openLightbox(src) {
+  const lb = document.createElement('div');
+  lb.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.9);z-index:9999;display:flex;align-items:center;justify-content:center;cursor:zoom-out';
+  lb.onclick = () => lb.remove();
+  const img = document.createElement('img');
+  img.src = src;
+  img.style.cssText = 'max-width:92vw;max-height:92vh;border-radius:8px;box-shadow:0 0 60px rgba(0,0,0,.8);';
+  lb.appendChild(img);
+  document.body.appendChild(lb);
+}
+
+// HTML 安全的 JSON stringify（双引号转 &quot;，嵌进 onclick 属性不会炸）
+function jq(v) { return JSON.stringify(v == null ? '' : v).replace(/"/g, '&quot;'); }
 
 async function doGenerate(type, data) {
   const res = await fetch(`/api/${currentEp}/generate/${type}`, {
