@@ -63,14 +63,14 @@
     "shot": "镜头6",
     "folder": "006_MiniMax_特写",
     "role": "MiniMax",
-    "text": "想象一下嘛！大观园就是个梦境乐园，安逸得板！",
+    "text": "想象一下！大观园就是个梦境乐园，舒服得不像话！",
     "音色": "zh-CN-YunxiNeural",
     "语速": "+30%",
     "音调": "+20Hz",
     "情绪": "兴奋",
     "提供方": "edge-tts",
     "file": "006_MiniMax_特写/配音.wav",
-    "duration": 4.2
+    "duration": 4.34
   },
   {
     "shot": "镜头7",

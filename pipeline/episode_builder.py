@@ -144,8 +144,10 @@ def voice_tag(ident: str) -> str:
     sp = r.get("说话") or {}
     parts = []
 
-    # 口音：角色 YAML 里可能带「东北味」「川渝味」这类方言子段
-    for key in ("东北味", "川渝味", "粤味", "台湾味"):
+    # 口音：角色 YAML 里可能带「东北味」这类方言子段
+    # （MiniMax 原来有「川渝味」段，2026-12-18 因为 TTS 不是西南腔已撤掉，
+    #  改成「口语风格」段——有台词但没有常用词表，就不标口音）
+    for key in ("东北味", "粤味", "台湾味", "四川味"):
         sub = sp.get(key)
         if not isinstance(sub, dict):
             continue
