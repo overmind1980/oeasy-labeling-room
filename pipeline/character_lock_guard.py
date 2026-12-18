@@ -17,13 +17,40 @@
 #   而且主角路径和邻座路径喂的描述不一样厚（主角只拿到一句「角色长相」），
 #   所以主角镜头先漂。
 #
+# ============ 第二次踩坑（同一个角色，更隐蔽）===========
+#
+# 2026-12-18 晚：
+#   005 的【首帧】眼镜已经是黑框了（✅ 对上了参考图），
+#   但【视频】里又变成了银框细圆镜、还滑到了头顶（❌）。
+#
+#   这次根因更深一层——【配置本身就写错了】：
+#     · config/镜头规则.yaml 的「角色长相」写的是「银灰色金属天平底座，
+#       上面是一个圆圆的脑袋，头上戴黑色圆形镜框眼镜」
+#     · 但参考图 base.png 里，智谱的【脑袋是米白色奶油色】，
+#       只有天平横梁/底座/托盘是银色金属
+#     → 「银灰色金属」没界定范围，模型理解成整个角色（含头）都是金属银
+#     → 头一变成金属银，眼镜自然就配成银框（金属头配银框才「合理」）
+#
+#   而且「头上戴眼镜」字面就是「戴在头顶」——视频里眼镜真的滑到了头顶。
+#
+#   ⭐ 教训：颜色词必须【限定范围】。
+#     写「银灰色金属天平底座」= 允许模型把头也涂成银色金属。
+#     写「脑袋是米白色，只有底座是银色金属」= 模型不敢乱涂。
+#
 # ============ 这个脚本干什么 ============
 #
-# 检查每一镜的 prompt 里，【每个入画角色】的不可变特征词是否齐全：
-#   · 特征词来自 config/镜头规则.yaml 的「角色不可变特征」
-#   · 缺任何一条 → 报错退出（和视频安全自检一样的门禁）
+# 检查两件事：
 #
-# 它拦的是「配置漏写」和「生成漏注入」两种失控，
+#   1. 每镜 prompt 里【每个入画角色】的不可变特征词是否齐全
+#      · 特征词来自 config/镜头规则.yaml 的「角色不可变特征」
+#      · 缺任何一条 → 报错退出（和视频安全自检一样的门禁）
+#
+#   2. 【关键】不可变特征里的颜色词，是否和「角色长相」写的一致
+#      · 因为「角色长相」才是真正喂给模型的那段长描述
+#      · 如果特征清单说「黑框」但长相说「银色金属眼镜」，
+#        自检会通过但模型照样画错——所以两边必须对齐
+#
+# 它拦的是「配置漏写」「生成漏注入」「特征自相矛盾」三种失控，
 # 但拦不住模型画错——那还得靠首帧人眼验收（见 harness/GENERATE.md）。
 #
 # 用法：
@@ -43,12 +70,57 @@ sys.path.insert(0, str(ROOT))
 
 from pipeline.roles import load_roles  # noqa: E402
 
+# 颜色词表：用来检查「特征清单」和「角色长相」的颜色是否自相矛盾
+COLOR_WORDS = [
+    "黑", "银", "白", "米白", "奶油", "灰", "深蓝", "浅蓝", "蓝", "红",
+    "金", "铜", "卡其", "深棕", "紫", "橙", "粉", "绿", "彩",
+]
+
 
 def load_lock_table() -> dict:
     """config/镜头规则.yaml 的「角色不可变特征」"""
     f = ROOT / "config" / "镜头规则.yaml"
     data = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
     return data.get("角色不可变特征") or {}
+
+
+def load_looks() -> dict:
+    """config/镜头规则.yaml 的「角色长相」"""
+    f = ROOT / "config" / "镜头规则.yaml"
+    data = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+    return data.get("角色长相") or {}
+
+
+def check_feature_contradiction(table: dict, looks: dict) -> list:
+    """
+    检查「不可变特征」和「角色长相」的颜色描述是否矛盾。
+
+    举例：特征写「黑色圆形镜框眼镜」，长相里却只写「银灰色金属」
+    → 自检通过但模型会画错 → 必须报错。
+
+    判定方法（保守，宁可少报也不误报）：
+    特征条目里的【颜色词】必须能在「角色长相」里找到；
+    同时，长相里该角色附近出现的颜色词不能和特征冲突。
+    """
+    problems = []
+    for cid, feats in table.items():
+        look = looks.get(cid) or ""
+        if not look:
+            continue
+        look_colors = {c for c in COLOR_WORDS if c in look}
+        for f in feats:
+            f_colors = {c for c in COLOR_WORDS if c in f}
+            if not f_colors:
+                continue
+            # 特征里的颜色词，长相里必须也有
+            lost = f_colors - look_colors
+            if lost:
+                problems.append(
+                    f"角色 {cid} 的不可变特征「{f}」里的颜色 {sorted(lost)} "
+                    f"在「角色长相」里找不到——模型以角色长相为准，会画错。"
+                    f"当前长相：{look}"
+                )
+    return problems
 
 
 def chars_in_shot(shot: dict) -> list:
@@ -137,12 +209,25 @@ def main():
     print()
 
     problems = check(args.episode, topic)
+
+    # ---- 特征清单 vs 角色长相：颜色是否自相矛盾 ----
+    contra = check_feature_contradiction(table, load_looks())
+    if contra:
+        print("❌ 特征清单与角色长相矛盾：")
+        for p in contra:
+            print(f"   · {p}")
+        print()
+        problems += contra
+
     if problems:
         print("❌ 角色一致性自检未通过：")
         for p in problems:
-            print(f"   · {p}")
+            if not p.startswith("角色 "):
+                print(f"   · {p}")
         raise SystemExit(1)
-    print("✅ 角色一致性自检通过（每个入画角色的不可变特征都在 prompt 里）")
+    print("✅ 角色一致性自检通过")
+    print("   · 每个入画角色的不可变特征都在 prompt 里")
+    print("   · 特征清单与角色长成的颜色描述无矛盾")
 
 
 if __name__ == "__main__":

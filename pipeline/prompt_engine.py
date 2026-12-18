@@ -889,6 +889,44 @@ def video_prompt(cfg: dict, shot: dict, topic: str, cam: dict = None) -> str:
     out.append("整段视频保持无声：不要生成任何声音、音乐、音效或人声。")
     out.append("画面里不要出现任何文字、字幕、字母、水印。")
 
+    # ---- ⭐ 运动中保持不变（2026-12-18 加）----
+    # 2026-12-18 实测踩坑：005 的首帧眼镜是【黑色圆形镜框】（对的），
+    # 但视频里变成了【银色细框、还滑到了头顶】。
+    #
+    # 原因：image-to-video 会在运动过程中【重绘细节】。
+    # 它看到「银色金属天平」，就把整个头也重绘成银色金属，
+    # 然后自作主张配了个银框眼镜——首帧是对的，漂的是视频。
+    #
+    # 所以视频 prompt 里必须显式声明：
+    #   · 配件的【位置】不能变（眼镜在眼睛位置，不在头顶）
+    #   · 配件的【颜色】不能变（黑框不许变银框）
+    #   · 本体结构不能变（米白色的头不许变成金属色）
+    feats_all = cfg.get("角色不可变特征", {}) or {}
+    video_chars = []
+    for c in (shot.get("角色") or []):
+        if c in feats_all and c not in video_chars:
+            video_chars.append(c)
+    if video_chars:
+        out.append("")
+        out.append("[运动中保持不变]")
+        out.append("⚠️ 运动过程中必须保持与首帧【完全一致】的造型细节，"
+                   "不允许重新设计角色：")
+        for c in video_chars:
+            items = feats_all.get(c) or []
+            if not items:
+                continue
+            # 举例要跟这个角色有关，不能对所有角色都举「眼镜」
+            if any("眼镜" in i for i in items):
+                eg = ("（比如黑色圆框眼镜就一直是黑框、一直戴在眼睛位置，"
+                      "不能变成银框、不能滑到头顶）")
+            elif any("短发" in i or "头发" in i for i in items):
+                eg = "（比如短发就是同一个发型同一个长度，不能在运动中变长变卷）"
+            else:
+                eg = "（颜色不能变、形状不能变、位置不能变）"
+            out.append(f"· {c}：{'、'.join(items)}——{eg}")
+        out.append("以上特征在每一帧都必须和首帧一模一样，"
+                   "不能因为运动、运镜、光影变化而重新设计。")
+
     out += ["", "[约束]", common_cfg["禁止"], "背景保持静止不变。无文字水印，无镜头转场。", ""]
     text = "\n".join(out)
 
