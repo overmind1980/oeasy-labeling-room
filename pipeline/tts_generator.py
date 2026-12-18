@@ -134,17 +134,30 @@ def synthesize_with_provider(text: str, v: dict, out_wav: Path) -> tuple:
     """
     按角色配置选择语音提供方，合成到 wav。
 
-    ============ 三级降级 ============
-    1. 角色配了「升级提供方」且本地有火山凭据 → 用火山豆包语音
-    2. 否则用默认的 edge-tts
-    3. 火山调用失败 → 打印警告，回落 edge-tts（不中断整集）
+    ============ 分发 + 降级 ============
+    1. 角色 YAML 的「提供方」决定用哪个引擎（注册表在 voice_providers.py）
+    2. 角色配了「升级提供方」且本地有火山凭据 → 优先用升级提供方
+    3. 任何一步失败 → 打印警告，回落到 edge-tts（不中断整集）
 
     返回 (实际用的提供方, 是否走了回落)
     """
     import tempfile
 
+    from pipeline import voice_providers as vp
+
     provider = v.get("提供方", "edge-tts")
     upgrade = v.get("升级提供方")
+
+    def _fallback(reason: str):
+        print(f"   ⚠️ {reason}，回落到 edge-tts")
+        with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tf:
+            mp3 = Path(tf.name)
+        try:
+            asyncio.run(synth(text, v["音色"], v["语速"], v["音调"], mp3))
+            to_wav(mp3, out_wav)
+        finally:
+            mp3.unlink(missing_ok=True)
+        return "edge-tts", True
 
     # ---- 优先尝试升级提供方 ----
     if upgrade:
@@ -160,19 +173,26 @@ def synthesize_with_provider(text: str, v: dict, out_wav: Path) -> tuple:
                     to_wav(mp3, out_wav)
                 finally:
                     mp3.unlink(missing_ok=True)
-                return provider, False
+                return upgrade, False
         except Exception as e:
-            print(f"   ⚠️ 火山语音调用失败（{e}），回落到 edge-tts")
+            return _fallback(f"火山语音调用失败（{e}）")
 
-    # ---- 默认 edge-tts ----
-    with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tf:
-        mp3 = Path(tf.name)
+    # ---- 按角色配置走注册的提供方 ----
+    if provider == "edge-tts":
+        with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tf:
+            mp3 = Path(tf.name)
+        try:
+            asyncio.run(synth(text, v["音色"], v["语速"], v["音调"], mp3))
+            to_wav(mp3, out_wav)
+        finally:
+            mp3.unlink(missing_ok=True)
+        return provider, False
+
     try:
-        asyncio.run(synth(text, v["音色"], v["语速"], v["音调"], mp3))
-        to_wav(mp3, out_wav)
-    finally:
-        mp3.unlink(missing_ok=True)
-    return provider, False
+        used = vp.synthesize(text, v, out_wav)
+        return used, False
+    except Exception as e:
+        return _fallback(f"{provider} 语音调用失败（{e}）")
 
 
 def to_wav(mp3: Path, wav: Path):

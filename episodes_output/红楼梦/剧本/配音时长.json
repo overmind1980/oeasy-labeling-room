@@ -24,12 +24,12 @@
     "folder": "003_月之暗面_特写",
     "role": "月之暗面",
     "text": "原文里，甄士隐与贾雨村是镜像关系——",
-    "音色": "zh-TW-HsiaoChenNeural",
-    "语速": "+0%",
-    "音调": "-3Hz",
+    "音色": "zh-CN-XiaoxiaoNeural",
+    "语速": "-8%",
+    "音调": "-6Hz",
     "提供方": "edge-tts",
     "file": "003_月之暗面_特写/配音.wav",
-    "duration": 4.34
+    "duration": 4.56
   },
   {
     "shot": "镜头4",

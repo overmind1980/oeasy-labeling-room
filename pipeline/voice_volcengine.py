@@ -94,8 +94,9 @@ def load_keys() -> dict:
             try:
                 import yaml
                 d = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
-                key = str(d.get("api_key") or "").strip()
-                resid = str(d.get("resource_id") or resid).strip()
+                # volc_api_key / volc_resource_id 是新写法，api_key / resource_id 是旧写法
+                key = str(d.get("volc_api_key") or d.get("api_key") or "").strip()
+                resid = str(d.get("volc_resource_id") or d.get("resource_id") or resid).strip()
             except Exception:
                 pass
 

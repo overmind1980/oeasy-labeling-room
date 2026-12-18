@@ -57,10 +57,12 @@ def voice_cfg(ident: str) -> dict:
     ⚠️ 硬约束：音色/语速/音调三项必须写全，缺任何一项直接报错退出，
        不做静默兜底——否则某个角色会悄悄用别人的声音，harness 就失控了。
 
-    ---- 提供方可以有两个 ----
-    · 「提供方」：默认引擎（edge-tts，免 Key）
-    · 「升级提供方」：可选增强（volcengine，需要 API Key）
-      配了 key 就自动升级，没配就静默用默认的。
+    ---- 提供方可插拔 ----
+    「提供方」写谁就用谁的引擎，注册表在 pipeline/voice_providers.py：
+      edge-tts    微软 Edge 在线 TTS（默认，免费免 Key）
+      minimax     MiniMax 语音 T2A v2（需 MINIMAX_API_KEY + MINIMAX_GROUP_ID）
+      volcengine  火山豆包语音（需 VOLC_TTS_API_KEY + VOLC_TTS_RESOURCE_ID）
+    「提供方参数」放提供方专属参数（如 MiniMax 的 情感/模型）。
     """
     path = role_file(ident)
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
@@ -71,14 +73,15 @@ def voice_cfg(ident: str) -> dict:
         raise SystemExit(
             f"❌ 角色 {ident} 的「配音」段缺少字段：{'、'.join(missing)}\n"
             f"   文件：{path}\n"
-            f"   可用音色见 harness/VOICE_SETUP.md"
+            f"   可用音色见 harness/README_VOICE.md"
         )
 
     provider = v.get("提供方", "edge-tts")
-    if provider not in ("edge-tts", "volcengine"):
+    from pipeline.voice_providers import PROVIDERS
+    if provider not in PROVIDERS:
         raise SystemExit(
             f"❌ 角色 {ident} 的提供方是 {provider!r}，"
-            f"应为 'edge-tts' 或 'volcengine'"
+            f"应为 {' / '.join(PROVIDERS)}"
         )
 
     cfg = {
@@ -90,6 +93,11 @@ def voice_cfg(ident: str) -> dict:
         "性别": v.get("性别", ""),
         "年龄段": v.get("年龄段", ""),
     }
+
+    # ---- 提供方专属参数 ----
+    extra = v.get("提供方参数") or {}
+    if extra:
+        cfg["提供方参数"] = extra
 
     # ---- 可选增强：火山豆包语音 ----
     upgrade = v.get("升级提供方")

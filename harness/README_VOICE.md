@@ -12,12 +12,16 @@
 | 角色 | 音色 | 口音 | 语速 | 音调 | 性别/年龄 | 人设 |
 |---|---|---|---|---|---|---|
 | 深度求索 | `zh-CN-liaoning-XiaobeiNeural` | **东北话** | +8% | -20Hz | 女·青年 | 东北推理侦探 |
-| 月之暗面 | `zh-TW-HsiaoChenNeural` | 台湾国语 | +0% | -3Hz | 女·青年 | 引用原文 |
+| 月之暗面 | `zh-CN-XiaoxiaoNeural` | 标准普通话 | -8% | -6Hz | 女·青年 | 引用原文 |
 | 豆包 | `zh-CN-XiaoyiNeural` | 标准普通话 | +8% | +5Hz | 女·青年 | 共情安慰 |
 | 智谱清言 | `zh-CN-YunjianNeural` | 标准普通话 | -2% | -15Hz | 男·中年 | 辩证思辨 |
 | MiniMax | `zh-CN-YunxiNeural` | 标准普通话 | +18% | +12Hz | 男·少年 | 跳脱脑洞 |
 
 **实测**：台词总长 26.6 秒，成片 29.0 秒（无台词的镜头 1 吃掉余量）。
+
+> 2026-12-18：月之暗面从台湾国语 `zh-TW-HsiaoChenNeural` 换成普通话
+> `zh-CN-XiaoxiaoNeural`——台湾国语念古文会「飘」，像在念文献而不像在说话；
+> 现在靠 -8% 语速 + -6Hz 音调压出清冷克制感。
 
 ### 深度求索为什么是女声
 
@@ -133,6 +137,58 @@ python3 pipeline/tts_generator.py --episode episodes_output/{题目} --topic {�
 
 ---
 
+## 二·补、提供方可插拔（换 TTS 不用改核心代码）
+
+配音引擎以前写死 edge-tts，想换 MiniMax 语音、火山豆包、本地克隆模型就得改
+`tts_generator.py` 的核心——每换一次动一次。现在做成插件表：
+
+| 提供方 | 引擎 | 凭据 | 说明 |
+|---|---|---|---|
+| `edge-tts` | 微软 Edge 在线 TTS | 免 Key | 默认，永远可用 |
+| `minimax` | MiniMax 语音 T2A v2（海螺） | `MINIMAX_API_KEY` + `MINIMAX_GROUP_ID` | 音色/情感/模型可选，音质最好 |
+| `volcengine` | 火山豆包语音 | `VOLC_TTS_API_KEY` + `VOLC_TTS_RESOURCE_ID` | 豆包同款音色 |
+
+注册表在 [pipeline/voice_providers.py](../pipeline/voice_providers.py)，
+角色 YAML 里写 `提供方: minimax` 即切换，**调用失败自动回落 edge-tts**，
+不中断整集。
+
+### 查当前哪些提供方能用
+
+```bash
+python3 pipeline/voice_providers.py
+```
+
+### 切到 MiniMax 语音
+
+```bash
+export MINIMAX_API_KEY=你的key
+export MINIMAX_GROUP_ID=你的group id
+export MINIMAX_API_HOST=api.minimaxi.com     # 国际版用 api.minimax.io
+```
+
+角色 YAML 改成：
+
+```yaml
+配音:
+  提供方: minimax
+  音色: female-shaonv        # MiniMax system voice id
+  语速: "+0%"
+  音调: "-3Hz"
+  提供方参数:
+    情感: calm                # happy/sad/angry/calm/surprised/neutral…
+    模型: speech-02-hd
+```
+
+试听（念该角色的真实台词）：
+
+```bash
+python3 pipeline/voice_audition.py --provider minimax --role 月之暗面
+```
+
+> MiniMax 语速/音调会自动换算：`"+5%"` → speed 1.05，`"-3Hz"` → pitch -3 档。
+
+---
+
 ## 三、想换音色？先试听
 
 **别凭想象挑音色，先听。**
@@ -225,8 +281,8 @@ python3 pipeline/voice_volcengine.py --check
 
 ```yaml
 配音:
-  提供方: edge-tts
-  音色: zh-CN-XiaoyiNeural    # ← 这三项缺一不可
+  提供方: edge-tts          # edge-tts / minimax / volcengine
+  音色: zh-CN-XiaoyiNeural  # ← 这三项缺一不可
   语速: "+8%"
   音调: "+5Hz"
 ```
@@ -280,6 +336,9 @@ python3 pipeline/tts_generator.py --episode episodes_output/{题目} --topic {�
 | `403` | edge-tts 版本太旧 | `pip3 install -U edge-tts`（必须 7.4+） |
 | 声音不对 | 角色配置被改了 | 查 `config/角色/*.yaml` 的「配音」段 |
 | 某角色没声音 | 三项缺一 | 脚本会直接报错，照提示补 |
+| `没配置 MiniMax 凭据` | 环境变量没设 | `export MINIMAX_API_KEY=... MINIMAX_GROUP_ID=...` |
+| `MiniMax 返回错误` | 音色 id 不存在 / 额度用尽 | 换 `提供方参数.模型` 或音色 id；查控制台 |
+| `未知提供方 xxx` | 角色 YAML 写错了提供方名 | 只能用 `edge-tts` / `minimax` / `volcengine` |
 | 火山 `grant not found` | 授权没落到账号 | 走上面的开通自检清单 |
 | 火山 `HTTP 400` | key 类型或资源 ID 选错 | 换「语音合成」的 key 和资源 ID |
 | 台词总时长超标 | 方言音素饱满，台词长 30% | 精简台词（但保住角色口癖的核心词） |

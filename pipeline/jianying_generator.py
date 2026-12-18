@@ -841,7 +841,7 @@ def build_jianying_draft(episode_dir: str):
         concat_labels.append(f"[v{i}][a{i}]")
     norm_parts.append("".join(concat_labels) + f"concat=n={n}:v=1:a=1[cv][a]")
     inputs = " \\\n  ".join(in_args)
-    streams = ";\\\n    ".join(norm_parts) + ";\\\n    "
+    streams = ";\\\n    ".join(norm_parts)
 
     # ---- 烧录字幕的 drawtext 滤镜链 ----
     # 剪映里字幕是独立文本轨；ffmpeg 兜底没有文本轨，只能烧进画面。
@@ -891,11 +891,16 @@ def build_jianying_draft(episode_dir: str):
         idx += 1
 
     if drawtext_parts:
-        drawtext_chain = ";\\\n    ".join(drawtext_parts) + ";"
+        # 每段自带输出标签（[vt0]、[vt1]…），末段即最终视频输出
+        drawtext_chain = ";\\\n    ".join(drawtext_parts)
         final_v = cur
     else:
         drawtext_chain = ""
         final_v = "[cv]"
+    # 滤镜链末尾不能有多余的分号或空标签，否则 ffmpeg 报 "No such filter"
+    filter_body = streams
+    if drawtext_chain:
+        filter_body += ";\\\n    " + drawtext_chain
 
     ffmpeg_script = f'''#!/bin/bash
 # ============================================================
@@ -914,9 +919,7 @@ OUTPUT="红楼梦-最终成片.mp4"
 ffmpeg -y \\
   {inputs} \\
   -filter_complex "\\
-    {streams}\\
-    {drawtext_chain}\\
-    {final_v}[a]\\
+    {filter_body}\\
   " \\
   -map "{final_v}" -map "[a]" \\
   -c:v libx264 -preset fast -crf 18 \\

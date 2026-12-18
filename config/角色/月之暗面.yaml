@@ -111,14 +111,30 @@
 性格标签: [factual, meticulous, introvert, passive, librarian]
 
 # ============================================================
-# 第五层：配音配置 — edge-tts 免费语音（免 API Key）
+# 第五层：配音配置
+#
+# 「提供方」可插拔（注册表在 pipeline/voice_providers.py）：
+#   edge-tts    微软 Edge 在线 TTS（默认，免费免 Key）
+#   minimax     MiniMax 语音 T2A v2（需 MINIMAX_API_KEY + MINIMAX_GROUP_ID）
+#   volcengine  火山豆包语音（需 VOLC_TTS_API_KEY + VOLC_TTS_RESOURCE_ID）
+#
+# 2026-12-18 调整：原来的台湾国语 zh-TW-HsiaoChenNeural 念古文很飘、
+# 像「念文献」，不像一个在说话的人 → 换成普通话温暖知性女声，
+# 靠语速/音调压出清冷克制感（-8% 语速、-6Hz 音调）。
+# 想换回或其它音色：python3 pipeline/voice_audition.py --role 月之暗面
 # ============================================================
 配音:
   提供方: edge-tts
-  音色: zh-TW-HsiaoChenNeural          # 台湾国语念文献的克制感，配「根据原文……」的引用腔；国语本质是普通话，听得懂
-  语速: "+0%"
-  音调: "-3Hz"
-  音色名称: 台湾国语女声
+  音色: zh-CN-XiaoxiaoNeural           # 普通话标准女声·温暖知性
+  语速: "-8%"
+  音调: "-6Hz"
+  音色名称: 普通话温暖知性女声
   性别: 女
   年龄段: 青年
-  描述: 清冷知性、青年女声，平静无起伏，适合引用原文
+  描述: 清冷知性、青年女声，平静不飘，适合引用原文
+  # 换成 MiniMax 语音时（改 提供方 + 音色 + 这里）：
+  # 提供方: minimax
+  # 音色: female-shaonv
+  # 提供方参数:
+  #   情感: calm
+  #   模型: speech-02-hd

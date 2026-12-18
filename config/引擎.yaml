@@ -139,8 +139,16 @@
 
 # ========== 语音生成（镜头配音.wav）==========
 语音引擎:
-  提供方: edge-tts                # 微软 Edge 在线语音，免费免 Key
+  提供方: edge-tts                # 默认引擎；每个角色可在 YAML 里单独覆盖
   脚本: pipeline/tts_generator.py
+  # ⭐ 提供方可插拔（注册表 pipeline/voice_providers.py）
+  #   edge-tts    微软 Edge 在线语音，免费免 Key，永远可用
+  #   minimax     MiniMax 语音 T2A v2，需 MINIMAX_API_KEY + MINIMAX_GROUP_ID
+  #   volcengine  火山豆包语音，需 VOLC_TTS_API_KEY + VOLC_TTS_RESOURCE_ID
+  #   角色 YAML 写「提供方: minimax」即切换；调用失败自动回落 edge-tts
+  提供方注册表: pipeline/voice_providers.py
+  提供方自检: "python3 pipeline/voice_providers.py"
+  凭据来源: "环境变量，或 config/voice_keys.local.yaml（gitignore）"
   # ⚠️ 必须 7.4+ 版本，旧版握手协议失效会 403
   最低版本: "7.4"
   安装: "pip3 install -U edge-tts"
@@ -156,7 +164,7 @@
     原则: "深度求索说东北话（台词+音色双倾斜），月之暗面台湾国语，MiniMax 用川渝词汇带 flavor；区分度靠语速音调"
     音色分配:
       深度求索: zh-CN-liaoning-XiaobeiNeural
-      月之暗面: zh-TW-HsiaoChenNeural
+      月之暗面: zh-CN-XiaoxiaoNeural
       豆包: zh-CN-XiaoyiNeural
       智谱清言: zh-CN-YunjianNeural
       MiniMax: zh-CN-YunxiNeural
