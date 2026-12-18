@@ -96,6 +96,19 @@ def load_video_banned() -> list:
 #
 # ============ 参考图策略 ============
 #
+#   ⚠️ 参考图的效力【不是全局的】，要分域看：
+#
+#     【参考图说了算】房间布局、画风、角色本体造型
+#       → 这些参考图比文字准，文字只做补充
+#
+#     【文字说了算】凳子的颜色、凳子的位置、构图锚点、应援色
+#       → 这些是「系统性的规则」（五把凳子的颜色要能两两分辨、
+#         位置要跟座位坐标系对得上），参考图只是「场景示意」，
+#         它里面的凳子颜色是【示意性的、经常是错的】
+#       → 实测：base.jpg 里 MiniMax 的凳子是米白色、智谱的是橙棕色，
+#         即使 prompt 写了清单，模型仍然照抄参考图的颜色
+#       → 所以这两项必须在 prompt 里【显式否定参考图】
+#
 #   首帧：基准图（base.png）+ 本镜主角的角色参考图
 #         → 角色造型由角色参考图锁定，不用全靠 prompt 文字描述
 #   尾帧：本镜【首帧】+ 基准图
@@ -134,8 +147,36 @@ def find_ref(folder: Path, stem: str = "base") -> Path | None:
 
 
 def scene_ref_path() -> Path | None:
-    """场景基准图（assets/images/场景/打标室/base.*）"""
-    return find_ref(ROOT / "assets" / "images" / "场景" / "打标室")
+    """
+    场景参考图。
+
+    ============ 参考图分工（2026-12-18 实测确立）============
+
+    【房间参考图】（assets/images/场景/打标室/房间参考图.jpg）
+        → 只负责：房间布局 + 画风 + 光线
+        → 里面【没有角色、没有凳子】
+    【角色参考图】（assets/images/角色/{角色名}/base.*）
+        → 只负责：角色本体造型
+    【凳子】
+        → 完全交给 prompt 的【凳子清单】
+
+    为什么必须这么分工（实测）：
+      · 用带角色的 base.jpg 当参考图 → MiniMax 被画成坐在橙色扶手椅上
+        （base.jpg 里就是扶手椅），凳子颜色也照抄参考图
+      · 在 prompt 里显式否定（「不要照抄参考图里的凳子颜色」）→ 效果有限
+      · 让 AI 修正 base.jpg → 修不动，角色位置反而乱
+      · 改用【无角色无凳子】的房间参考图 → 五把凳子的颜色和位置一次全对
+
+    房间参考图由 pipeline/scene_ref_tool.py 生成。
+    """
+    folder = ROOT / "assets" / "images" / "场景" / "打标室"
+    # 优先房间参考图（无角色无凳子）
+    for ext in REF_EXTS:
+        cand = folder / f"房间参考图{ext}"
+        if cand.exists():
+            return cand
+    # 没有就退回基准图（会有凳子污染，但至少房间是对的）
+    return find_ref(folder)
 
 
 def role_ref_path(cid: str) -> Path | None:
@@ -345,6 +386,14 @@ def stool_clause(cfg: dict, shot: dict, hook: dict, shot_size: str) -> str:
         return ""
 
     out = ["[凳子清单]", "本镜出现的凳子只有下面这些，每一把的颜色和位置都必须画对："]
+    # ⚠️ 2026-12-18：参考图【分工】之后，房间参考图里已经没有凳子了，
+    #    所以凳子的颜色/形态完全由这份清单决定。
+    #    （旧版 base.jpg 里凳子是错的颜色——MiniMax 米白、智谱橙棕——
+    #      这条约束保留作为兜底：如果参考图里又出现了凳子，以清单为准。）
+    out.append("⚠️ 凳子的【颜色】和【位置】一律以这份清单为准。"
+               "参考图里凳子的颜色只是示意、经常是不对的，"
+               "绝对不要照抄参考图里凳子的颜色；"
+               "每把凳子都要按下面写明的颜色重新上色")
     out += lines
     out.append(f"· 本镜一共 {len(lines)} 把小圆凳（"
                f"{'、'.join(f'{c}的{seat_idx.get(c, {}).get('凳子颜色', '')}' for c in in_frame if c in seat_idx)}），"
@@ -740,6 +789,36 @@ def background_clause(seat: dict) -> str:
     return f"背景：{seat['背景描述']}。"
 
 
+def ref_correction_clause(cfg: dict) -> str:
+    """
+    参考图纠偏段——把「参考图里长这样、但配置要求是那样」的地方显式否定掉。
+
+    ============ 为什么需要 ============
+    2026-12-18：有了参考图之后，模型会【照抄参考图里的样子】，
+    哪怕那样子和配置冲突。实测（用 base.jpg 生成 001 首帧）：
+      · MiniMax 被画成坐在橙色扶手椅上（base.jpg 里就是扶手椅）
+      · 智谱清言的脑袋是银色金属（角色参考图里就是银色的）
+        而配置要求的是米白色奶油色圆脸
+
+    这些偏差模型不会自己纠正，只能写进 prompt 否定掉。
+    维护方式见 config/镜头规则.yaml → 空间铁律.参考图已知偏差。
+    """
+    dev = (cfg.get("空间铁律") or {}).get("参考图已知偏差") or {}
+    items = dev.get("条目") or []
+    if not items:
+        return ""
+    out = ["[参考图纠偏]",
+           "⚠️ 参考图里有几处和本镜要求不一致，以【下面的文字要求】为准，"
+           "不要照抄参考图里的样子："]
+    for it in items:
+        out.append(f"· {it.get('目标', '')}："
+                   f"参考图里是「{it.get('参考图里是', '')}」，"
+                   f"但本镜【必须】画成「{it.get('应该是', '')}」，"
+                   f"绝对不要画成参考图里的样子")
+    out.append("")
+    return "\n".join(out)
+
+
 def space_rules_clause(cfg: dict, shot: dict, seat: dict) -> str:
     """
     空间铁律段——每个正面镜头都要重复声明：
@@ -755,6 +834,11 @@ def space_rules_clause(cfg: dict, shot: dict, seat: dict) -> str:
     # 形态禁止：参考图（base.png）里角色坐的是扶手椅，会污染凳子形态
     if chair.get("形态禁止"):
         out.append(f"⚠️ {chair['形态禁止']}")
+
+    # 参考图纠偏（base 图与配置冲突的地方，显式否定掉）
+    corr = ref_correction_clause(cfg)
+    if corr:
+        out.append(corr.rstrip())
 
     # 数量约束要跟本镜的实际入画凳子数对上：
     # 全景/大全景 = 屋里一共五把；特写/中景 = 只框住镜头里的那几把。
@@ -892,6 +976,9 @@ def common_block(cfg: dict, shot: dict, topic: str, cam: dict = None) -> str:
         chair = cfg["空间铁律"]["座椅"]
         out += [
             "[背景]",
+            "参考图是同一个房间的【上半部分】（幕布、书架、壁炉、窗户、沙发），"
+            "请严格沿用它的房间布局、画风、光线，"
+            "下半部分请补上木地板和米色地毯。",
             f"温馨的室内房间，木地板、米色墙壁、木质天花板横梁。"
             f"远墙正中央挂着大投影幕（幕布上的内容见本镜「当前帧状态」）。"
             f"远墙左侧是米色双人沙发（空着），远墙右侧是石砌壁炉，柴火在燃烧。"
@@ -902,7 +989,10 @@ def common_block(cfg: dict, shot: dict, topic: str, cam: dict = None) -> str:
         ]
     else:
         seat = seat_idx[shot["说话人"]]
-        out += ["[背景]", background_clause(seat),
+        out += ["[背景]",
+                "参考图是同一个房间的【上半部分】，"
+                "请严格沿用它的房间布局、画风、光线、材质（书架/壁炉/窗户/墙面色调）。",
+                background_clause(seat),
                 "（投影幕在相机身后，角色身后只出现上面写的背景；画面里不要画投影幕、白板或屏幕）",
                 common["背景静止"], ""]
 
@@ -1006,14 +1096,22 @@ def common_block(cfg: dict, shot: dict, topic: str, cam: dict = None) -> str:
     else:
         rules = cfg["空间铁律"]
         chair = rules["座椅"]
-        out += [
+        space_out = [
             "[空间规则]",
             f"座椅：{chair['类型']}。{chair['数量约束']}",
             f"间距：{chair['间距']}。{chair['排列']}。",
             f"朝向：{rules['朝向']['基准朝向']}。",
             "所有角色都背对镜头面朝投影幕，只看到背影。",
-            "",
         ]
+        # 形态禁止：参考图里角色坐的是扶手椅，会污染凳子形态
+        if chair.get("形态禁止"):
+            space_out.append(f"⚠️ {chair['形态禁止']}")
+        # 参考图纠偏（base 图与配置冲突的地方，显式否定掉）
+        corr = ref_correction_clause(cfg)
+        if corr:
+            space_out.append(corr.rstrip())
+        space_out.append("")
+        out += space_out
 
     # ---- 应援色（凳子/氛围光/特效色）----
     sc = support_color_clause(shot)
