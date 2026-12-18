@@ -38,6 +38,72 @@ app = Flask(__name__, template_folder=str(Path(__file__).parent / "templates"), 
 # 异步任务表
 tasks = {}
 
+
+# ========== harness 规则层构建（建镜头文件夹 + 每镜 4 个 prompt 文本）==========
+# 剧本/台词本/分镜头/3 清单 由 Trae LLM 根据 harness 框架层规则撰写，不走此处。
+
+def _build_prompts(topic, emit=None):
+    """harness 规则层：建好镜头文件夹 + prompt_engine 生成每镜 4 个 txt。0 token。"""
+    import yaml as _yaml, sys as _sys
+    if str(ROOT) not in _sys.path:
+        _sys.path.insert(0, str(ROOT))
+    if emit: emit({"type": "start", "topic": topic})
+
+    cfg_path = ROOT / "config" / "剧集" / f"{topic}.yaml"
+    if not cfg_path.exists():
+        raise SystemExit(f"找不到 config/剧集/{topic}.yaml")
+    ep = _yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+    shots = ep.get("镜头") or ep.get("shots") or []
+    if not shots: raise SystemExit(f"config/剧集/{topic}.yaml 里没有镜头段")
+
+    out = ROOT / "episodes_output" / topic
+    for shot in shots:
+        (out / shot["文件夹"]).mkdir(parents=True, exist_ok=True)
+    if emit: emit({"type": "folders", "shots": len(shots)})
+
+    if emit: emit({"type": "prompt_start"})
+    from pipeline.prompt_engine import generate_all
+    t0 = time.monotonic()
+    stats = generate_all(str(out), topic)
+    dt = time.monotonic() - t0
+    shots_n = len(shots)
+
+    if isinstance(stats, dict):
+        tp = stats.get("total_prompts", shots_n * 4)
+        tc = stats.get("chars", 0)
+    else:
+        tp, tc = shots_n * 4, 0
+        for f in out.rglob("*.txt"):
+            if "/剧本/" not in str(f.relative_to(out)).replace("\\", "/"):
+                tc += f.stat().st_size
+
+    if emit: emit({"type": "prompt_done", "shots": shots_n,
+                   "total_prompts": tp, "chars": tc, "dt_ms": int(dt * 1000)})
+
+    all_written = []
+    for shot in shots:
+        for f in (out / shot["文件夹"]).glob("*.txt"):
+            all_written.append(f)
+    all_written = sorted(set(all_written))
+    total_bytes = sum(f.stat().st_size for f in all_written)
+
+    if emit: emit({"type": "done", "topic": topic,
+                   "total_files": len(all_written), "total_bytes": total_bytes})
+    return all_written
+
+
+def _build_prompts_stream(topic):
+    """SSE 事件流生成器（harness 规则层）"""
+    events = []
+    def emit(evt): events.append(evt)
+    try: _build_prompts(topic, emit)
+    except SystemExit as e: emit({"type": "error", "message": str(e)})
+    except Exception as e: emit({"type": "error", "message": f"{type(e).__name__}: {e}"})
+    for evt in events:
+        yield f"data: {json.dumps(evt, ensure_ascii=False)}\n\n"
+    yield "event: end\ndata: {}\n\n"
+
+
 # ========== 集 / 镜头扫描 ==========
 
 def list_episodes():
@@ -45,13 +111,26 @@ def list_episodes():
     result = []
     if not EPISODES_ROOT.exists():
         return result
+    import yaml as _yaml
     for d in sorted(EPISODES_ROOT.iterdir()):
         if d.is_dir() and not d.name.startswith("."):
-            shots_dirs = [x for x in d.iterdir() if x.is_dir() and x.name[:3].isdigit()]
+            # 优先从 config/剧集/{name}.yaml 读真实镜头数
+            yaml_path = ROOT / "config" / "剧集" / f"{d.name}.yaml"
+            shots_count = None
+            if yaml_path.exists():
+                try:
+                    _y = _yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
+                    shots_count = len(_y.get("镜头", []) or _y.get("shots", [])) or None
+                except Exception:
+                    pass
+            if shots_count is None:
+                # fallback：按镜头号前缀去重（避免孤儿文件夹重复计数）
+                all_dirs = [x for x in d.iterdir() if x.is_dir() and x.name[:3].isdigit()]
+                shots_count = len(set(x.name[:3] for x in all_dirs))
             result.append({
                 "name": d.name,
                 "path": str(d),
-                "shots_count": len(shots_dirs)
+                "shots_count": shots_count,
             })
     return result
 
@@ -167,77 +246,39 @@ def api_gen_video(ep):
 
 @app.route("/api/regenerate/prompts")
 def api_regen_prompts():
-    """从 config/剧集/{题目}.yaml 重建整集产物（含首尾帧prompt）"""
+    """从 config/剧集/{题目}.yaml 重建 harness 规则层（镜头文件夹 + prompt）"""
     topic = request.args.get("topic", request.args.get("ep", "红楼梦"))
     ep_name = request.args.get("ep", topic)
     ep_root = get_episode_root(ep_name)
     if not ep_root.exists():
         return jsonify({"error": "集不存在"}), 404
-
-    import sys
-    if str(ROOT) not in sys.path:
-        sys.path.insert(0, str(ROOT))
-    from pipeline.episode_builder import build
-    build(topic)
-    return jsonify({"ok": True, "msg": f"已按 config/剧集/{topic}.yaml 重建 {ep_name} 全部产物"})
+    try:
+        _build_prompts(topic)
+    except SystemExit as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"ok": True, "msg": f"已按 config/剧集/{topic}.yaml 重建 harness 规则层"})
 
 
 @app.route("/api/<ep>/build", methods=["POST"])
 def api_build(ep):
-    """
-    跑构建子程序。
-      传 {"子程序": "剧本"}  → 只跑那一个
-      传 {}                  → 跑总调用（6 个子程序 + prompt + 三道自检）
-    """
-    data = request.json or {}
-    only = (data.get("子程序") or "").strip()
-
-    import sys
-    if str(ROOT) not in sys.path:
-        sys.path.insert(0, str(ROOT))
-    from pipeline.episode_builder import SUBPROGRAMS, build
-
-    if only:
-        names = [n for n, _, _, _ in SUBPROGRAMS]
-        if only not in names:
-            return jsonify({"ok": False,
-                            "error": f"未知子程序 {only!r}，可选：{'、'.join(names)}"}), 400
-
+    """harness 规则层构建：镜头文件夹 + 每镜 4 个 prompt 文本"""
     try:
-        written = build(ep, only or None)
+        written = _build_prompts(ep)
     except SystemExit as e:
         return jsonify({"ok": False, "error": str(e)}), 400
-
     rel = [str(Path(p).relative_to(ROOT)) for p in written]
-    msg = (f"已重建「{only}」：{len(written)} 个文件" if only
-           else f"已按 config/剧集/{ep}.yaml 重建整集：{len(written)} 个文件")
-    return jsonify({"ok": True, "msg": msg, "文件": rel})
+    return jsonify({"ok": True,
+                    "msg": f"已按 config/剧集/{ep}.yaml 重建 harness 规则层：{len(written)} 个 prompt 文件",
+                    "文件": rel})
 
 
 @app.route("/api/<ep>/build/stream")
 def api_build_stream(ep):
-    """
-    流式 SSE：构建过程每一步都实时推给前端。
-    前端 EventSource 逐条接收，实时渲染进度。
-    query: ?only=剧本  （可选，只跑某个子程序）
-    """
-    only = (request.args.get("only") or "").strip() or None
-
-    import sys
-    if str(ROOT) not in sys.path:
-        sys.path.insert(0, str(ROOT))
-    from pipeline.episode_builder import SUBPROGRAMS, build_event_stream
-
-    if only:
-        names = [n for n, _, _, _ in SUBPROGRAMS]
-        if only not in names:
-            return jsonify({"ok": False,
-                            "error": f"未知子程序 {only!r}，可选：{'、'.join(names)}"}), 400
-
-    gen = build_event_stream(ep, only)
+    """SSE 流式：harness 规则层构建过程实时推给前端"""
+    gen = _build_prompts_stream(ep)
     resp = Response(gen, mimetype="text/event-stream")
     resp.headers["Cache-Control"] = "no-cache"
-    resp.headers["X-Accel-Buffering"] = "no"  # nginx: 不要缓冲
+    resp.headers["X-Accel-Buffering"] = "no"
     return resp
 
 
@@ -531,13 +572,26 @@ def api_build_files(ep):
     if not ep_dir.exists():
         return jsonify({"error": f"集不存在：{ep_dir}"}), 404
 
+    # 每个文件都带来源标记（harness / Trae LLM）
     files = [
-        {"相对路径": "剧本/红楼梦剧本.md", "显示名": "剧本/红楼梦剧本.md", "类型": "md"},
-        {"相对路径": "剧本/台词本.txt", "显示名": "剧本/台词本.txt", "类型": "txt"},
-        {"相对路径": "剧本/语音生成任务清单.yaml", "显示名": "剧本/语音生成任务清单.yaml", "类型": "yaml"},
-        {"相对路径": "剧本/图像生成任务清单.yaml", "显示名": "剧本/图像生成任务清单.yaml", "类型": "yaml"},
-        {"相对路径": "剧本/视频生成任务清单.yaml", "显示名": "剧本/视频生成任务清单.yaml", "类型": "yaml"},
-        {"相对路径": "分镜头脚本.md", "显示名": "分镜头脚本.md", "类型": "md"},
+        {"相对路径": "剧本/红楼梦剧本.md",
+         "显示名": "📝 Trae LLM 根据 harness 生成 · 剧本.md",
+         "类型": "md", "来源": "Trae LLM 根据 harness 生成"},
+        {"相对路径": "剧本/台词本.txt",
+         "显示名": "💬 Trae LLM 根据 harness 生成 · 台词本.txt",
+         "类型": "txt", "来源": "Trae LLM 根据 harness 生成"},
+        {"相对路径": "剧本/语音生成任务清单.yaml",
+         "显示名": "⚙️ harness 规则生成 · 语音生成任务清单.yaml",
+         "类型": "yaml", "来源": "harness 规则生成（0 token）"},
+        {"相对路径": "剧本/图像生成任务清单.yaml",
+         "显示名": "⚙️ harness 规则生成 · 图像生成任务清单.yaml",
+         "类型": "yaml", "来源": "harness 规则生成（0 token）"},
+        {"相对路径": "剧本/视频生成任务清单.yaml",
+         "显示名": "⚙️ harness 规则生成 · 视频生成任务清单.yaml",
+         "类型": "yaml", "来源": "harness 规则生成（0 token）"},
+        {"相对路径": "分镜头脚本.md",
+         "显示名": "🎬 Trae LLM 根据 harness 生成 · 分镜头脚本.md",
+         "类型": "md", "来源": "Trae LLM 根据 harness 生成"},
     ]
     # 把路径里的占位符换成真实集名
     for f in files:
@@ -580,8 +634,11 @@ def api_config_files():
 
 @app.route("/api/config/read")
 def api_config_read():
-    """读 config/ 下某个 YAML。query: ?path=镜头规则.yaml"""
+    """读 config/ 下某个 YAML。query: ?path=镜头规则.yaml 或 config/镜头规则.yaml"""
     rel = request.args.get("path", "").strip()
+    # 前端有时候会把 "config/" 前缀也传进来，去掉
+    if rel.startswith("config/"):
+        rel = rel[len("config/"):]
     if not rel or ".." in rel or rel.startswith("/"):
         return jsonify({"ok": False, "error": "非法路径"}), 400
     full = CONFIG_ROOT / rel
@@ -597,6 +654,8 @@ def api_config_write():
     data = request.json or {}
     rel = (data.get("path") or "").strip()
     content = data.get("content") or ""
+    if rel.startswith("config/"):
+        rel = rel[len("config/"):]
     if not rel or ".." in rel or rel.startswith("/"):
         return jsonify({"ok": False, "error": "非法路径"}), 400
     full = CONFIG_ROOT / rel
@@ -635,6 +694,17 @@ def api_pipeline(ep):
 
     script_dir = ep_root / "剧本"
 
+    # ---- 镜头数：从 config/剧集/{ep}.yaml 读真实镜头条目数（不是数磁盘文件夹，避免孤儿）----
+    import yaml as _yaml
+    n_shots_from_yaml = None
+    yaml_path = ROOT / "config" / "剧集" / f"{ep}.yaml"
+    if yaml_path.exists():
+        try:
+            _y = _yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
+            n_shots_from_yaml = len(_y.get("镜头", []) or _y.get("shots", [])) or None
+        except Exception:
+            pass
+
     def has(p):
         return (ep_root / p).exists()
 
@@ -648,11 +718,30 @@ def api_pipeline(ep):
             return 0
         return sum(1 for x in d.rglob("*") if x.is_file())
 
-    # ---- 统计镜头 ----
-    shot_dirs = sorted([d for d in ep_root.iterdir()
-                         if d.is_dir() and d.name[:3].isdigit()],
-                        key=lambda d: d.name[:3])
-    n_shots = len(shot_dirs)
+    # ---- 统计镜头（只统计 YAML 里存在的文件夹名，自动过滤孤儿）----
+    shot_dirs = []
+    if yaml_path.exists() and n_shots_from_yaml:
+        try:
+            _y = _yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
+            for i, s in enumerate(_y.get("镜头", []) or _y.get("shots", []), 1):
+                fld = s.get("文件夹") or f"{i:03d}_{s.get('说话人','')}_{s.get('景别','')}"
+                p = ep_root / fld
+                if p.is_dir():
+                    shot_dirs.append(p)
+        except Exception:
+            pass
+    if not shot_dirs:
+        # fallback：按前缀去重（同一镜头号只取一个）
+        all_dirs = sorted([d for d in ep_root.iterdir() if d.is_dir() and d.name[:3].isdigit()],
+                          key=lambda d: d.name[:3])
+        seen = set()
+        for d in all_dirs:
+            prefix = d.name[:3]
+            if prefix not in seen:
+                seen.add(prefix)
+                shot_dirs.append(d)
+
+    n_shots = len(shot_dirs) or n_shots_from_yaml or 0
     n_start = sum(1 for d in shot_dirs if (d / "首帧.jpg").exists())
     n_end = sum(1 for d in shot_dirs if (d / "尾帧.jpg").exists())
     n_prompt = sum(1 for d in shot_dirs if (d / "首帧.txt").exists())
@@ -669,58 +758,101 @@ def api_pipeline(ep):
         except Exception:
             pass
 
-    # ---- 构建子程序注册表（与 pipeline/episode_builder.py 的 SUBPROGRAMS 一一对应）----
-    sub_programs = [
-        {
-            "名称": "剧本",
-            "程序": "pipeline/builders/script.py",
-            "命令": f"python3 pipeline/builders/script.py --topic {ep}",
-            "产出": f"剧本/{ep}剧本.md",
-            "说明": "人读剧本：机位/运镜/挂接/语气/情绪/字幕/配音，逐镜头展开",
-            "状态": "完成" if has(f"剧本/{ep}剧本.md") else "待执行",
-        },
-        {
-            "名称": "台词本",
-            "程序": "pipeline/builders/lines.py",
-            "命令": f"python3 pipeline/builders/lines.py --topic {ep}",
-            "产出": "剧本/台词本.txt、剧本/情绪本.txt",
-            "说明": "喂 TTS 的纯台词表 + 情绪表（这个镜头怎么念）",
-            "状态": "完成" if has("剧本/台词本.txt") else "待执行",
-        },
-        {
-            "名称": "语音清单",
-            "程序": "pipeline/builders/voice_tasks.py",
-            "命令": f"python3 pipeline/builders/voice_tasks.py --topic {ep}",
-            "产出": "剧本/语音生成任务清单.yaml",
-            "说明": "机器读的配音任务清单：音色/语速/音调/情绪/字幕色",
-            "状态": "完成" if has("剧本/语音生成任务清单.yaml") else "待执行",
-        },
-        {
-            "名称": "图像清单",
-            "程序": "pipeline/builders/image_tasks.py",
-            "命令": f"python3 pipeline/builders/image_tasks.py --topic {ep}",
-            "产出": "剧本/图像生成任务清单.yaml",
-            "说明": "机器读的图像任务清单：首尾帧 prompt 路径 + 参考图策略",
-            "状态": "完成" if has("剧本/图像生成任务清单.yaml") else "待执行",
-        },
-        {
-            "名称": "视频清单",
-            "程序": "pipeline/builders/video_tasks.py",
-            "命令": f"python3 pipeline/builders/video_tasks.py --topic {ep}",
-            "产出": "剧本/视频生成任务清单.yaml",
-            "说明": "机器读的视频任务清单：首帧 → 视频提示词 → mp4",
-            "状态": "完成" if has("剧本/视频生成任务清单.yaml") else "待执行",
-        },
-        {
-            "名称": "分镜头",
-            "程序": "pipeline/builders/storyboard.py",
-            "命令": f"python3 pipeline/builders/storyboard.py --topic {ep}",
-            "产出": "分镜头脚本.md",
-            "说明": "人读分镜头脚本：座次表/应援色/对白表/节奏编排/逐镜",
-            "状态": "完成" if has("分镜头脚本.md") else "待执行",
-        },
-    ]
-    n_sub_done = sum(1 for s in sub_programs if s["状态"] == "完成")
+    # 统计镜头文件夹里 prompt 文本的数量（步骤 4 的状态）
+    n_prompts = 0
+    ep_dir = ROOT / "episodes_output" / ep
+    if ep_dir.exists():
+        for shot_dir in sorted([d for d in ep_dir.iterdir() if d.is_dir() and d.name[:3].isdigit()]):
+            n_prompts += len(list(shot_dir.glob("*.txt")))
+
+    # ---- 侧 color scheme（前端按侧着色：蓝输入/绿构建/红生产/紫收尾）----
+    def side_of(seq):
+        if seq <= 2: return "输入侧", "blue"
+        if seq <= 4: return "构建侧", "emerald"
+        if seq <= 8: return "生产侧", "red"
+        return "收尾侧", "purple"
+
+    def mk_btn(text, color, action, kind="primary", hint=""):
+        """按钮生成器。color: blue/emerald/red/purple/slate；kind: primary/secondary"""
+        bg = f"bg-{color}-600 hover:bg-{color}-700" if kind == "primary" else f"bg-{color}-800 hover:bg-{color}-700"
+        return {"文字": text, "颜色": color, "背景类": bg, "动作": action, "提示": hint, "主按钮": kind == "primary"}
+
+    # ---- 按状态生成按钮的规则：后端自己看磁盘产物决定 ----
+    def build_buttons(seq, status, ep):
+        side, color = side_of(seq)
+        # 跳转按钮（蓝 slate 中性）
+        nav_blue = {"文字": "← 回到第 1 步", "颜色": "slate", "背景类": "bg-slate-700 hover:bg-slate-600", "动作": "flowJump(1)", "提示": "", "主按钮": False}
+
+        B = []
+
+        # 步骤 0：介绍 → 引导
+        if seq == 0:
+            B.append(mk_btn("⚙️ 去看固定配置", "blue", "flowJump(1)"))
+            B.append(mk_btn("📝 写一集 YAML", "emerald", "flowJump(3)"))
+
+        # 步骤 1：固定配置 → 引导下一步
+        elif seq == 1:
+            B.append(mk_btn("📝 写一集 YAML", "emerald", "flowJump(3)"))
+
+        # 步骤 2：输入题目 → 下一步
+        elif seq == 2:
+            B.append(mk_btn("📝 写一集 YAML", "emerald", "flowJump(3)"))
+
+        # 步骤 3：写一集配置
+        elif seq == 3:
+            if status == "完成":
+                B.append(mk_btn("📖 编辑 config/剧集/" + ep + ".yaml", "blue", "flowJump(3)"))
+            else:
+                B.append(mk_btn("🎲 一键生成骨架（" + ep + "）", "emerald", "runFlowStep('genConfig')"))
+
+        # 步骤 4：harness 规则层（Flask 后端自动执行，按钮已移走）
+        elif seq == 4:
+            pass  # 无按钮，构建已集成到「写一集配置」完成后的自动流程
+
+        # 步骤 5：配音（流式生成 + 重跑）
+        elif seq == 5:
+            if status == "完成":
+                B.append(mk_btn("🎤 🔁 重跑全部配音", "red", "streamVoice()", "secondary"))
+            elif status == "部分完成":
+                B.append(mk_btn("🎤 补全剩余配音", "red", "streamVoice()"))
+            else:  # 待执行
+                B.append(mk_btn("🎤 流式生成全部配音", "red", "streamVoice()"))
+
+        # 步骤 6：组装 prompt（harness 规则层已自动执行）
+        elif seq == 6:
+            B.append(mk_btn("🖼️ 去生成首帧图片", "red", "flowJump(7)"))
+
+        # 步骤 7：首帧图片（MCP GenerateImage → Agent 在 Trae 里手动调）
+        elif seq == 7:
+            B.append(mk_btn("🔄 刷新磁盘状态（图片会自动出现）", "red", "reloadAll()"))
+            if status == "完成":
+                B.append(mk_btn("🎬 去生成镜头视频", "purple", "flowJump(8)", "secondary"))
+
+        # 步骤 8：镜头视频（MCP GenerateVideo → Agent 在 Trae 里手动调）
+        elif seq == 8:
+            B.append(mk_btn("🔄 刷新磁盘状态（视频会自动出现）", "red", "reloadAll()"))
+            if status == "完成":
+                B.append(mk_btn("🎞️ 去生成剪映工程", "purple", "flowJump(9)", "secondary"))
+
+        # 步骤 9：剪映工程
+        elif seq == 9:
+            if status == "完成":
+                B.append(mk_btn("✅ 去导出成片", "purple", "flowJump(10)"))
+            else:
+                B.append(mk_btn("🎞️ 生成剪映工程草稿", "purple", "flowJump(9)"))
+
+        # 步骤 10：成片（剪映里手动微调+导出）
+        elif seq == 10:
+            if status == "完成":
+                B.append(mk_btn("✅ 成片已生成 🎉", "purple", "", "secondary"))
+            else:
+                # 成片是剪映里手动导出的，这里给一个空动作按钮 + 详情区有命令说明
+                B.append(mk_btn("✅ 剪映里微调 → 导出成片", "purple", "alert('成片导出需要在剪映里手动完成，\\n命令：cd 剪映草稿 && bash 合成.sh')"))
+
+        # 步骤 7/8 自己有刷新按钮了，跳过底部通用刷新
+        if seq not in (7, 8):
+            B.append(mk_btn("🔄 刷新磁盘状态", "slate", "reloadAll()", "secondary"))
+        return B
 
     steps = [
         {
@@ -729,12 +861,11 @@ def api_pipeline(ep):
             "说明": "整条主线一共 11 步，你只需要参与第 2 步（输入题目）、"
                     "第 3 步（写一集配置），其余每一步都是脚本自动跑的。\n\n"
                     "【输入侧】0 了解流程 → 1 确认全局固定配置 → 2 输入题目\n"
-                    "【构建侧】3 写一集配置 → 4 一条命令构建整集（拆成 6 个子程序 + 1 个总调用）\n"
+                    "【构建侧】3 写一集配置 → 4 harness 规则层自动执行（建镜头文件夹 + 每镜 4 个 prompt）\n"
                     "【生产侧】5 配音 → 6 组装首尾帧 prompt → 7 首帧图片 → 8 镜头视频\n"
                     "【收尾侧】9 剪映工程 → 10 成片\n\n"
                     "每一步的状态都是读磁盘上的实际产物算出来的——文件真在就是已完成。",
             "产出": ["剧本/、分镜头脚本.md、镜头N/、剪映草稿/、成片/"],
-            "命令": "python3 pipeline/episode_builder.py --topic " + ep,
             "状态": "完成" if n_shots else "待执行",
         },
         {
@@ -748,7 +879,6 @@ def api_pipeline(ep):
                     "点顶部「⚙️ 固定配置」标签页可以逐项查看和修改。",
             "产出": ["config/镜头规则.yaml", "config/机位.yaml",
                      "config/角色/*.yaml", "config/场景/*.yaml", "config/引擎.yaml"],
-            "命令": "",
             "状态": "完成" if (CONFIG_ROOT / "镜头规则.yaml").exists() else "待执行",
         },
         {
@@ -756,56 +886,95 @@ def api_pipeline(ep):
             "副标题": f"你只说了「{ep}」三个字",
             "说明": "harness 的全部魔法在这一步——之后每一步都是脚本自动跑的，不需要你再说话。",
             "产出": [],
-            "命令": "",
             "状态": "完成",
         },
         {
             "序号": 3, "图标": "📝", "标题": "写一集配置",
-            "副标题": f"【构建侧 · 第 1 步】模板 + 骨架 → config/剧集/{ep}.yaml",
-            "说明": "一集 = 一个 YAML。这是【构建侧】的起点——写好这个文件才能跑后面的构建程序。\n\n"
-                    "✅ 不是手动 cp 模板！config_writer.py 会自动：\n"
-                    "  ① 用题目（比如「红楼梦」）+ 随机种子 抽镜头骨架\n"
-                    "  ② 模板里的基本信息按题目填好\n"
-                    "  ③ 镜头结构按骨架展开（机位/运镜/挂接/说话人/发言顺序全抽签）\n"
-                    "  ④ 每个镜头的台词里带上「观点角度 / 发言任务」提示——你只需补台词正文\n\n"
-                    "写完后 YAML 里的内容：\n"
+            "副标题": f"【构建侧 · 第 1 步】Trae LLM 根据 harness 框架层规则撰写 config/剧集/{ep}.yaml",
+            "说明": "一集 = 一个 YAML。Trae LLM 按题目写出 config/剧集/{题目}.yaml，写完后：\n"
                     "  · 基本信息（集号/标题/题目/场景/时长）\n"
-                    "  · 节奏编排（铺陈/推进/高潮/回落 四段式镜头分配）\n"
-                    "  · 镜头表（每个镜头的机位/运镜/挂接/说话人/台词占位/动作/特效）\n\n"
-                    "空间规则（凳子数量、朝向、座次）、机位库、角色应援色都不在这里，"
-                    "它们是全局的（见第 1 步），改一次所有集生效。",
+                    "  · 节奏编排（铺陈/推进/高潮/回落 四段式）\n"
+                    "  · 镜头表（文件夹/机位/运镜/挂接/说话人/台词/动作/特效）\n\n"
+                    "【参考的 harness 框架层规则 · 文件 → 参考了什么】\n\n"
+                    "  config/镜头规则.yaml\n"
+                    "    → 五把独立小圆凳、朝向投影幕的空间铁律；座次表 5 人顺序和应援色；\n"
+                    "      景别定义（大全景/全景/中景/特写的挂接配置）；8 种合法挂接组合；\n"
+                    "      角色长相锚点；构图锚点百分比\n\n"
+                    "  config/机位.yaml\n"
+                    "    → 机位表所有命名机位（单人_特写、双人_正反打、三人_平视、五人_背面 等）；\n"
+                    "      镜头运动（固定/推近/拉远/横移/环绕）；四段式节奏档位及典型机位；\n"
+                    "      节奏铁律（连续机位不重名、至少一次明显运动）\n\n"
+                    "  config/剧集/_模板.yaml\n"
+                    "    → YAML 结构模板（基本信息/节奏/镜头表）；镜头字段规范；\n"
+                    "      挂接说明写法；对话感视线错位技巧\n\n"
+                    "  config/角色/深度求索.yaml\n"
+                    "    → 口癖（东北话「等一下儿——」「我先给你捋明白啊」）、\n"
+                    "      观点角度（拆结构逻辑）、动作池、特效池、邻座反应\n\n"
+                    "  config/角色/月之暗面.yaml\n"
+                    "    → 口癖（「根据原文……」「我引用一下……」）、\n"
+                    "      观点角度（文本考据）、动作池\n\n"
+                    "  config/角色/豆包.yaml\n"
+                    "    → 口癖（「我懂我懂～」「说白了就是……」）、\n"
+                    "      观点角度（人情共情）、动作池\n\n"
+                    "  config/角色/智谱清言.yaml\n"
+                    "    → 口癖（「从 A 的角度看……但从 B 的角度看……」）、\n"
+                    "      观点角度（辩证权衡）、动作池\n\n"
+                    "  config/角色/MiniMax.yaml\n"
+                    "    → 口癖（「想象一下！」「如果……会怎样？」）、\n"
+                    "      观点角度（脑洞发散）、动作池",
             "产出": [f"config/剧集/{ep}.yaml"],
-            "命令": f"python3 pipeline/config_writer.py --topic {ep}",
             "可点击": True,
             "状态": "完成" if (ROOT / "config" / "剧集" / f"{ep}.yaml").exists() else "待执行",
         },
         {
-            "序号": 4, "图标": "🏗️", "标题": "一条命令构建整集",
-            "副标题": f"【构建侧 · 第 2 步】episode_builder.py（总调用）→ 6 个子程序",
-            "说明": "把那个 YAML 展开成全部产物。\n\n"
-                    "【总调用】一条命令跑完全部：\n"
-                    "  python3 pipeline/episode_builder.py --topic {ep}\n\n"
-                    "【拆成多个程序】每一步也能单独跑（改剧本只重出剧本、"
-                    "改配音参数只重出配音清单，互不牵连）：\n"
-                    + "\n".join(f"  · {s['名称']}：python3 {s['程序']} --topic {ep}"
-                                f"   → {s['产出']}" for s in sub_programs)
-                    + "\n\n"
-                    "【总调用还额外做三件事】\n"
-                    "  ① 建好每个镜头的文件夹\n"
-                    "  ② 生成每个镜头的 首帧.txt / 尾帧.txt / 视频提示词.txt / 台词.txt\n"
-                    "  ③ 跑三道自检：视频提示词安全自检、角色一致性自检、帧参考图自检\n\n"
-                    "耗时不到 1 秒，0 LLM token 消耗——因为 prompt 全是模板变量替换出来的。",
-            "产出": [f"剧本/{ep}剧本.md",
-                     "剧本/台词本.txt",
-                     "剧本/语音生成任务清单.yaml",
-                     "剧本/图像生成任务清单.yaml",
-                     "剧本/视频生成任务清单.yaml",
-                     "分镜头脚本.md"],
-            "命令": f"python3 pipeline/episode_builder.py --topic {ep}",
-            "子程序": sub_programs,
-            "详情": f"子程序 {n_sub_done}/{len(sub_programs)} 已产出",
-            "状态": "完成" if n_sub_done == len(sub_programs) else (
-                "部分完成" if n_sub_done else "待执行"),
+            "序号": 4, "图标": "🏗️", "标题": "构建细节",
+            "副标题": f"【构建侧 · 第 2 步】harness 规则层 · 0 token",
+            "说明": "每个构建产物文件具体参考哪些 harness 配置——\n\n"
+                    "═ A 类 · Trae LLM 根据 harness 框架层规则撰写（需要 LLM）═\n\n"
+                    f"  剧本/{ep}剧本.md\n"
+                    "    → config/镜头规则.yaml（空间铁律/座次表/景别/挂接/构图锚点/角色长相）\n"
+                    "    → config/机位.yaml（机位命名表/镜头运动/四段式节奏/节奏铁律）\n"
+                    f"    → config/剧集/{ep}.yaml（每集唯一配置：基本信息/节奏/镜头表）\n\n"
+                    f"  剧本/台词本.txt\n"
+                    "    → config/角色/*.yaml（口癖/观点角度/切入方式，每个角色一份）\n"
+                    f"    → config/剧集/{ep}.yaml（镜头表 .台词 字段）\n"
+                    "    → config/情绪.yaml（情绪标签池）\n\n"
+                    "  分镜头脚本.md\n"
+                    "    → config/镜头规则.yaml（座次表/角色长相/构图锚点百分比/群像小动作池）\n"
+                    "    → config/机位.yaml（机位/运镜/节奏）\n"
+                    "    → config/应援色.yaml（凳子颜色/字幕颜色/特效颜色）\n"
+                    f"    → config/剧集/{ep}.yaml\n\n"
+                    "═ B 类 · harness 规则层（0 token，纯模板变量替换）═\n\n"
+                    "  剧本/语音生成任务清单.yaml\n"
+                    "    → config/引擎.yaml（语音引擎：edge-tts + 各角色音色分配）\n"
+                    "    → config/角色/*.yaml（配音段：音色/语速/音调）\n"
+                    f"    → config/剧集/{ep}.yaml（镜头表 .台词/.情绪 字段）\n\n"
+                    "  剧本/图像生成任务清单.yaml\n"
+                    "    → config/引擎.yaml（图像引擎：参考图策略/参考图分工规则）\n"
+                    "    → config/镜头规则.yaml（构图锚点/角色不可变特征/角色形象禁区）\n"
+                    "    → config/机位.yaml（主体数量决定参考图挂载人数）\n"
+                    f"    → config/剧集/{ep}.yaml（镜头表 .挂接/.机位 字段）\n\n"
+                    "  剧本/视频生成任务清单.yaml\n"
+                    "    → config/引擎.yaml（视频引擎：视频提示词禁台词原文规则/音轨静音规则）\n"
+                    "    → config/机位.yaml（镜头运动 → 视频 prompt 起点到终点）\n"
+                    f"    → config/剧集/{ep}.yaml（镜头表 .镜头运动/.说话人/.拍摄方向 字段）\n\n"
+                    "  每镜 4 个 prompt 文本（首帧/尾帧/视频提示词/台词.txt）\n"
+                    "    → config/镜头规则.yaml（空间铁律/座次表/景别挂接/构图锚点百分比/角色长相锚点/角色不可变特征/角色形象禁区/群像小动作池）\n"
+                    "    → config/机位.yaml（机位命名表/镜头运动/节奏档位）\n"
+                    "    → config/引擎.yaml（视频提示词禁台词原文规则/参考图策略与分工）\n"
+                    "    → config/角色/*.yaml（每个角色的应援色 → 凳子颜色 + 字幕颜色 + 特效颜色）\n"
+                    f"    → config/剧集/{ep}.yaml（镜头表全部字段：机位/运镜/挂接/动作/特效/说话人/台词）",
+            "产出": [
+                {"路径": f"剧本/{ep}剧本.md", "显示": f"剧本/{ep}剧本.md（A 类 · Trae LLM）"},
+                {"路径": "剧本/台词本.txt",    "显示": "剧本/台词本.txt（A 类 · Trae LLM）"},
+                {"路径": "分镜头脚本.md",     "显示": "分镜头脚本.md（A 类 · Trae LLM）"},
+                {"路径": "剧本/语音生成任务清单.yaml", "显示": "剧本/语音生成任务清单.yaml（B 类 · harness 规则）"},
+                {"路径": "剧本/图像生成任务清单.yaml", "显示": "剧本/图像生成任务清单.yaml（B 类 · harness 规则）"},
+                {"路径": "剧本/视频生成任务清单.yaml", "显示": "剧本/视频生成任务清单.yaml（B 类 · harness 规则）"},
+            ],
+            "详情": f"{n_prompts}/{n_shots * 4} 个 prompt 文本已生成",
+            "状态": "完成" if n_prompts == n_shots * 4 and n_shots else (
+                "部分完成" if n_prompts else "待执行"),
         },
         {
             "序号": 5, "图标": "🎤", "标题": "生成配音，拿真实时长",
@@ -815,7 +984,6 @@ def api_pipeline(ep):
                     "合完用 ffprobe 量出每条台词的真实时长——"
                     "后面剪映工程的时间轴就是按这些真实时长分配的。",
             "产出": [f"{n_shots} 个镜头文件夹里的 配音.wav", "剧本/配音时长.json"],
-            "命令": f"python3 pipeline/tts_generator.py --episode episodes_output/{ep} --topic {ep}",
             "详情": f"{n_voice}/{n_shots} 条配音已生成 · 台词总时长 {total_dur:.1f} 秒",
             "状态": "完成" if n_voice and n_voice == n_shots else ("部分完成" if n_voice else "待执行"),
         },
@@ -824,64 +992,95 @@ def api_pipeline(ep):
             "副标题": "prompt_engine.py · 0 token",
             "说明": "每个镜头文件夹里生成 4 个 .txt 文件（首帧.txt / 尾帧.txt / 视频提示词.txt / 台词.txt），"
                     "控制这些文件的所有约束都来自 config/ 下的 YAML（见下面每个文件的详细生成链路）。",
-            "产出": [f"{n_shots} 个镜头文件夹里的 首帧.txt / 尾帧.txt / 视频提示词.txt / 台词.txt"],
-            "命令": f"python3 pipeline/prompt_engine.py --episode episodes_output/{ep} --topic {ep}",
-            "详情": f"{n_prompt}/{n_shots} 个镜头的 prompt 已生成（episode_builder 会自动调用这一步）",
+            "产出": [],  # 步骤 6 不用产出列表，下方用产出详情按磁盘状态渲染
+            "详情": f"{n_prompt}/{n_shots} 个镜头的 prompt 已生成（harness 规则层自动跑这一步）",
             "状态": "完成" if n_prompt == n_shots and n_shots else "待执行",
+            # ===== 按磁盘实际状态渲染：每个镜头文件夹 × 首帧.txt + 尾帧.txt =====
+            "产出详情": [
+                {
+                    "镜头文件夹": d.name,
+                    "说话人": "",
+                    "机位": "",
+                    "文件": [
+                        {"文件名": "首帧.txt", "相对路径": f"{d.name}/首帧.txt",
+                         "harness来源": "config/镜头规则.yaml + 机位.yaml + 角色/*.yaml + 场景/*.yaml + 引擎.yaml + 剧集 YAML(.机位/.挂接/.动作_首帧)"},
+                        {"文件名": "尾帧.txt", "相对路径": f"{d.name}/尾帧.txt",
+                         "harness来源": "config/镜头规则.yaml + 机位.yaml + 角色/*.yaml + 引擎.yaml(差异白名单) + 剧集 YAML(.动作_尾帧/.特效_尾帧)"},
+                    ],
+                }
+                for d in shot_dirs
+            ] if shot_dirs else [],
             # ===== 前端展示用：四个 prompt 文件的详细生成链路 =====
             "prompt_files": [
                 {
                     "文件": "首帧.txt",
-                    "生成函数": "pipeline/prompt_engine.py → assemble(frame='首帧')",
-                    "来源": "公共段 common_block + 首帧差异段 diff_block",
-                    "参考图": "房间参考图 + 本镜入画角色立绘（ref_paths_for_shot is_tail=False）",
-                    "约束来源": "config/引擎.yaml → 通用.禁止",
+                    "harness来源": [
+                        "config/镜头规则.yaml → 凳子清单 stool_clause()、景别挂接 build_shot_size()、构图锚点百分比",
+                        "config/机位.yaml → resolve_camera() 机位命名、camera_clause() 机位描述、运镜",
+                        "config/角色/*.yaml → identity_lock_clause() 身份锁死、应援色 → 凳子/字幕/特效颜色",
+                        "config/场景/*.yaml → scene_ref_path() 场景参考图路径",
+                        "config/引擎.yaml → 通用.禁止 全局禁令",
+                        f"config/剧集/{ep}.yaml → 镜头表 .机位/.挂接/.动作_首帧/.特效_首帧/.角色/.拍摄方向",
+                    ],
                     "模板骨架": [
                         "{文件夹} · 首帧 + 参考图分工说明",
                         "公共段: common_block() — 机位/凳子清单/邻座挂接/身份锁死/应援色/背景切片",
                         "差异段: diff_block() — 首帧版动作/表情",
                         "tail: 禁止清单 + 「尾帧只能改嘴/道具/特效」的锚定句",
                     ],
+                    "跳转": "首帧",
                 },
                 {
                     "文件": "尾帧.txt",
-                    "生成函数": "pipeline/prompt_engine.py → assemble(frame='尾帧')",
-                    "来源": "锚定引导语 + 公共段 + 尾帧差异段 + 差异白名单",
-                    "参考图": "⭐ 只传【本镜首帧】作为 <图片1>（绝不传角色立绘，实测会漂）",
-                    "约束来源": "「允许的差异白名单」硬编码：只允许 嘴部开合 / 道具状态 / 特效强度",
+                    "harness来源": [
+                        "config/镜头规则.yaml → 同首帧（凳子清单/挂接/构图锚点）",
+                        "config/机位.yaml → 同首帧（机位/运镜）",
+                        "config/角色/*.yaml → 同首帧（身份锁死/应援色）",
+                        "config/引擎.yaml → 硬编码差异白名单：只允许 嘴部开合 / 道具状态 / 特效强度",
+                        f"config/剧集/{ep}.yaml → 镜头表 .动作_尾帧/.特效_尾帧",
+                    ],
                     "模板骨架": [
                         "⚠️ 这是同一场景的后续帧，不是新图 —— <图片1> 就是本镜首帧",
                         "公共段: 同首帧（common_block is_tail=True）",
                         "差异段: diff_block() — 尾帧版动作/表情",
                         "tail: 差异白名单 3 条 + 逐项复现 <图片1> 的角色本人不变 + 凳子颜色位置不变",
                     ],
+                    "跳转": "尾帧",
                 },
                 {
                     "文件": "视频提示词.txt",
-                    "生成函数": "pipeline/prompt_engine.py → video_prompt()",
-                    "来源": "公共段 + 动作起止 + 情绪 + 嘴型 + 运动中保持不变",
-                    "参考图": "GenerateVideo 自动把首帧当 <图片1>",
-                    "约束来源": "config/引擎.yaml → 视频引擎.视频提示词.禁用词（load_video_banned）",
-                    "⚠️ 绝对不能写": "台词原文 / 方言描述 / 引号对白（GenerateVideo 审核会被触发 code=2001）",
+                    "harness来源": [
+                        "config/镜头规则.yaml → 凳子清单/挂接/群像小动作池（背镜头时自动加呼吸起伏）",
+                        "config/机位.yaml → .镜头运动 字段 → 视频 prompt 起点到终点",
+                        "config/引擎.yaml → 视频引擎.视频提示词.禁用词（台词原文/方言/引号对白）",
+                        "config/引擎.yaml → 视频引擎.音轨.静音规则",
+                        f"config/剧集/{ep}.yaml → 镜头表 .动作_首帧/.动作_尾帧/.特效_尾帧/.说话人/.拍摄方向/.情绪",
+                    ],
                     "模板骨架": [
-                        "公共段: common_block() 同首帧（凳子清单在这里带一份，视频里不重复）",
+                        "公共段: common_block() 同首帧（凳子清单在这里带一份）",
                         "动作: 起始=动作_首帧 / 结束=动作_尾帧 / 特效=特效_尾帧",
                         "群像呼吸: 背镜头 + 机位.群像小动作 自动加",
                         "嘴型: 只写「嘴巴随说话节奏自然开合」，绝不带台词",
                         "⭐ 运动中保持不变: 配件颜色/位置 + 凳子颜色/位置/数量 双重锁死",
                         "最后保险: 禁用词过滤器（删掉任何含禁用词的行）",
                     ],
+                    "跳转": "视频提示词",
                 },
                 {
                     "文件": "台词.txt",
-                    "生成函数": "pipeline/prompt_engine.py → dialogue_txt()",
-                    "来源": "config/角色/*.yaml 应援色 / config/引擎.yaml 配音音色 / config/剧集/{题目}.yaml 台词原文",
+                    "harness来源": [
+                        "config/角色/*.yaml → 每个角色的 应援色 / 配音音色 / 语速 / 音调 / 情绪表情映射",
+                        "config/引擎.yaml → 配音引擎 → edge-tts 各角色音色分配",
+                        "config/情绪.yaml → 情绪标签池",
+                        f"config/剧集/{ep}.yaml → 镜头表 .说话人/.台词/.情绪/.拍摄方向（背镜头=画外音判定）",
+                    ],
                     "模板骨架": [
                         "说话人 / 字幕显示 / 台词原文",
                         "发声方式（背镜头=画外音 / 镜头侧着说=画外音 / 本人开口说话）",
                         "配音音色 / 语速 / 音调 + 情绪 + 情绪表情",
                         "配音文件: 配音.wav",
                     ],
+                    "跳转": "台词",
                 },
             ],
             "prompt_engine_code": (
@@ -910,7 +1109,6 @@ def api_pipeline(ep):
                     "⚠️ 只生成首帧，不做首尾帧插值——独立生成的首尾帧房间布局会变，插值会让画面变形。\n"
                     "⚠️ 工具不覆盖已存在的文件，会另存成 _1，所以生成前必须先删旧图（Flask 已内置）。",
             "产出": [f"{n_shots} 个镜头文件夹里的 首帧.jpg"],
-            "命令": "",
             "详情": f"{n_start}/{n_shots} 张首帧已生成 · {n_end}/{n_shots} 张尾帧已生成",
             "状态": "完成" if n_start == n_shots and n_shots else ("部分完成" if n_start else "待执行"),
             "可点击": True,
@@ -921,13 +1119,12 @@ def api_pipeline(ep):
             "说明": "对每个镜头调 GenerateVideo，串行，一个一个来。\n"
                     "只传首帧，让视频模型从首帧起动；prompt 直接读 视频提示词.txt 全文（已去台词/方言）。\n"
                     "⚠️ duration 参数有序列化 bug，传了会报 validation failed，用默认值 5 秒。\n"
-                    "⚠️ 视频不需要声音：生成完跑 python3 pipeline/video_mute.py 去掉 mp4 自带音轨，"
+                    "⚠️ 视频不需要声音：生成完跑 ffmpeg -i 镜头视频.mp4 -an 镜头视频_无声.mp4\n"
                     "成片声音只来自 配音.wav。\n"
                     "⚠️ 不要把 首帧.txt 里的台词原文 / 方言词粘进视频 prompt，会触发内容安全审核"
                     "（code=2001 video security check failed）——harness 已自动生成安全版 视频提示词.txt，"
-                    "并由 video_prompt_guard.py 自检把关。",
+                    "台词/方言在 prompt_engine.py 组装时就剥掉了。",
             "产出": [f"{n_shots} 个镜头文件夹里的 镜头视频.mp4"],
-            "命令": "",
             "详情": f"{n_video}/{n_shots} 个镜头视频已生成",
             "状态": "完成" if n_video == n_shots and n_shots else ("部分完成" if n_video else "待执行"),
             "可点击": True,
@@ -937,13 +1134,10 @@ def api_pipeline(ep):
             "副标题": "jianying_generator.py",
             "说明": "生成剪映 12 原生草稿：视频轨 + 音频轨 + 2 条字幕轨（对白 + 片尾卡）。\n"
                     "字幕带「鲸鱼：」「月亮：」这样的角色名前缀，颜色取该角色的应援色。\n"
-                    "⚠️ 剪映 Mac 没有「导入 JSON」入口：要再跑一次 jianying_install.py，"
-                    "把草稿装进剪映草稿目录并登记 root_meta_info.json（装之前先退出剪映）。\n"
-                    "另外附一个 ffmpeg 兜底合成脚本。",
+                    "运行 python3 pipeline/jianying_generator.py 后，剪映草稿会自动装进草稿列表。\n"
+                    "另外附一个 ffmpeg 兜底合成脚本（剪映没装好时用）。",
             "产出": ["剪映草稿/draft_info.json", "剪映草稿/draft_meta_info.json",
                      "剪映草稿/draft_cover.jpg", "剪映草稿/合成.sh", "剪映草稿/导入说明.md"],
-            "命令": f"python3 pipeline/jianying_generator.py --episode episodes_output/{ep} && "
-                    f"python3 pipeline/jianying_install.py --episode episodes_output/{ep}",
             "状态": "完成" if has("剪映草稿/draft_info.json") else "待执行",
         },
         {
@@ -951,10 +1145,14 @@ def api_pipeline(ep):
             "副标题": "成片/{ep}-最终成片.mp4",
             "说明": "把草稿导进剪映微调，或直接跑兜底脚本一键合成。",
             "产出": [f"成片/{ep}-最终成片.mp4"],
-            "命令": f"cd episodes_output/{ep}/剪映草稿 && bash 合成.sh",
             "状态": "完成" if has(f"成片/{ep}-最终成片.mp4") else "待执行",
         },
     ]
+
+    # ---- 给每步补上动态按钮（按真实磁盘状态生成）----
+    for s in steps:
+        s["按钮"] = build_buttons(s["序号"], s["状态"], ep)
+        s["侧名"], s["侧色"] = side_of(s["序号"])
 
     done = sum(1 for s in steps if s["状态"] == "完成")
     return jsonify({
@@ -1123,57 +1321,72 @@ def api_config_tree():
 @app.route("/api/config/episode/generate", methods=["POST"])
 def api_config_episode_generate():
     """
-    生成一集配置（步骤 3：写一集配置）。
-    body: { "topic": "西游记", "seed": 42, "shots": 7 }
-    过程：题目 → 模板 + choreo_picker 骨架 → config/剧集/{题目}.yaml
+    生成一集配置占位（步骤 3：写一集配置）。
+    body: { "topic": "西游记" }
+    过程：从 config/剧集/_模板.yaml 复制 → config/剧集/{题目}.yaml
+    （骨架/台词/镜头结构由 Trae LLM 根据 harness 框架层规则撰写）
     """
-    import zlib
+    import shutil, yaml as _yaml
     data = request.json or {}
     topic = (data.get("topic") or request.args.get("topic") or "").strip()
-    seed = data.get("seed")
-    shots = int(data.get("shots") or 7)
-
     if not topic:
         return jsonify({"ok": False, "error": "缺少 topic（题目）"}), 400
 
-    if seed is None or seed == "":
-        seed = zlib.crc32(topic.encode("utf-8")) & 0xFFFFFFFF
-    seed = int(seed)
+    path = ROOT / "config" / "剧集" / f"{topic}.yaml"
+    tmpl = ROOT / "config" / "剧集" / "_模板.yaml"
 
-    import sys
-    if str(ROOT) not in sys.path:
-        sys.path.insert(0, str(ROOT))
-    from pipeline.config_writer import build_episode_config
+    if path.exists():
+        return jsonify({"ok": False,
+                        "error": f"{path.name} 已存在，不想覆盖（手动删或改别的题目）"}), 400
 
-    try:
-        path = build_episode_config(topic, seed, shots)
-    except SystemExit as e:
-        return jsonify({"ok": False, "error": str(e)}), 400
+    if tmpl.exists():
+        shutil.copy(tmpl, path)
+        # 在模板头部加个来源注释
+        body = path.read_text(encoding="utf-8")
+        header = (
+            f"# 《{topic}》· 单集配置\n"
+            f"# Trae LLM 根据 harness 框架层规则撰写（参考 config/镜头规则.yaml、机位.yaml、角色/*.yaml 等）\n"
+            f"# ============================================================\n"
+        )
+        path.write_text(header + body, encoding="utf-8")
+    else:
+        # 没有模板就写个空骨架
+        skeleton = {
+            "基本信息": {"集号": f"{topic[:2].upper()}-01", "标题": f"{topic} · 五人打标",
+                        "题目": topic, "场景": "打标室主场景", "目标时长": 26},
+            "节奏": {"曲线": "铺陈 → 推进 → 高潮 → 回落", "镜头数": {"铺陈": 2, "推进": 2, "高潮": 2, "回落": 1}},
+            "镜头": [],
+        }
+        path.write_text(_yaml.safe_dump(skeleton, allow_unicode=True, sort_keys=False), encoding="utf-8")
 
-    # 顺便统计骨架里的关键数字，给前端展示
-    import yaml as _yaml
+    # 统计骨架里的关键数字
     cfg = _yaml.safe_load(path.read_text(encoding="utf-8"))
     shots_list = cfg.get("镜头") or []
-    n_with_line = sum(1 for s in shots_list if s.get("台词") and "观点角度" not in str(s.get("台词"))[:10])
-    n_skeleton_only = sum(1 for s in shots_list if s.get("台词") and "观点角度" in str(s.get("台词"))[:30])
     speakers = [s["说话人"] for s in shots_list if s.get("说话人")]
+
+    # harness 框架层规则摘要（Trae LLM 写 YAML 时参考）
+    harness_rules = []
+    for name in ["镜头规则.yaml", "机位.yaml", "引擎.yaml"]:
+        p = ROOT / "config" / name
+        if p.exists():
+            harness_rules.append(str(p.relative_to(ROOT)))
+    role_dir = ROOT / "config" / "角色"
+    if role_dir.exists():
+        for p in role_dir.glob("*.yaml"):
+            harness_rules.append(str(p.relative_to(ROOT)))
 
     return jsonify({
         "ok": True,
-        "msg": f"已按题目「{topic}」生成骨架 → {path.name}",
+        "msg": f"已创建占位 → {path.name}。Trae LLM 请参考 harness 框架层规则撰写镜头结构。",
         "topic": topic,
-        "seed": seed,
-        "shots": shots,
         "文件": str(path.relative_to(ROOT)),
         "统计": {
             "镜头总数": len(shots_list),
             "说话镜头": len(speakers),
             "发言顺序": speakers,
-            "已写台词": n_with_line,
-            "待补台词占位": n_skeleton_only,
-            "节奏": cfg.get("节奏", {}).get("曲线", ""),
         },
-        "下一步": f"打开 config/剧集/{topic}.yaml 补台词 → python3 pipeline/episode_builder.py --topic {topic}",
+        "harness 框架层规则": harness_rules,
+        "下一步": f"Trae LLM 参考 harness 框架层规则，把 config/剧集/{topic}.yaml 里的镜头结构/台词写满",
     })
 
 

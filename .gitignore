@@ -119,3 +119,6 @@ config/剧集/*.local.yaml
 Thumbs.db
 ehthumbs.db
 Desktop.ini
+
+# ---------- 本地备份（不进仓库）----------
+_备份*/

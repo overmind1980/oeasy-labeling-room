@@ -124,35 +124,37 @@ python3 pipeline/episode_builder.py --topic 红楼梦
 ```
 episodes_output/红楼梦/
 ├── 剧本/
-│   ├── 红楼梦剧本.md        ← 人读剧本
-│   ├── 台词本.txt            ← 喂 TTS（逐字原文，不动）
-│   ├── 情绪本.txt            ← 喂 TTS（每个镜头用什么情绪念）
-│   ├── 语音生成任务清单.yaml  ← 机器读
-│   ├── 图像生成任务清单.yaml  ← 机器读
-│   └── 视频生成任务清单.yaml  ← 机器读
-├── 分镜头脚本.md              ← 人读分镜
-├── 001_五人合影_大全景/首帧.txt + 尾帧.txt + 视频提示词.txt + 台词.txt
+│   ├── 红楼梦剧本.md        ← Trae LLM 根据 harness 生成（人读剧本）
+│   ├── 台词本.txt            ← Trae LLM 根据 harness 生成（喂 TTS）
+│   ├── 情绪本.txt            ← Trae LLM 根据 harness 生成（喂 TTS 情绪标注）
+│   ├── 语音生成任务清单.yaml  ← harness 规则生成（0 token，机器读）
+│   ├── 图像生成任务清单.yaml  ← harness 规则生成（0 token，机器读）
+│   └── 视频生成任务清单.yaml  ← harness 规则生成（0 token，机器读）
+├── 分镜头脚本.md              ← Trae LLM 根据 harness 生成（人读分镜）
+├── 001_五人合影_大全景/首帧.txt + 尾帧.txt + 视频提示词.txt + 台词.txt  ← prompt_engine.py · 0 token
 ├── 002_深度求索_特写/首帧.txt + 尾帧.txt + 视频提示词.txt + 台词.txt
 ├── ...（每个镜头一个文件夹）
 ```
 
-**耗时 <1 秒，0 LLM token 消耗。**
+**harness 规则生成 <1 秒，0 token；Trae LLM 根据 harness 撰写的 3 份（剧本/台词本/分镜头）需 LLM 参与。**
 
 ### 这一步拆成了 6 个独立程序
 
 上面这条命令是**总调用**，把 6 个子程序按顺序跑一遍，另外还建镜头文件夹、
-生成每镜 prompt、并跑三道自检（视频提示词安全 / 角色一致性 / 帧参考图）。
+生成每镜 prompt（首帧/尾帧/视频提示词/台词.txt）。
+三道自检（视频提示词安全 / 角色一致性 / 帧参考图）已合并进 prompt_engine.py 的 prompt 组装逻辑——
+视频提示词里自动禁用台词原文、每个角色不可变特征写在公共段、尾帧开头明说"同一场景后续帧"。
 
 每个子程序都能**单独运行**，改哪块只重出哪块，互不牵连：
 
-| 子程序 | 单独运行的命令 | 产出 |
-|---|---|---|
-| 剧本 | `python3 pipeline/builders/script.py --topic 红楼梦` | `剧本/红楼梦剧本.md` |
-| 台词本 | `python3 pipeline/builders/lines.py --topic 红楼梦` | `剧本/台词本.txt` + `剧本/情绪本.txt` |
-| 语音清单 | `python3 pipeline/builders/voice_tasks.py --topic 红楼梦` | `剧本/语音生成任务清单.yaml` |
-| 图像清单 | `python3 pipeline/builders/image_tasks.py --topic 红楼梦` | `剧本/图像生成任务清单.yaml` |
-| 视频清单 | `python3 pipeline/builders/video_tasks.py --topic 红楼梦` | `剧本/视频生成任务清单.yaml` |
-| 分镜头 | `python3 pipeline/builders/storyboard.py --topic 红楼梦` | `分镜头脚本.md` |
+| 子程序 | 来源 | 单独运行的命令 | 产出 |
+|---|---|---|---|
+| 剧本 | Trae LLM 根据 harness 生成 | `python3 pipeline/builders/script.py --topic 红楼梦` | `剧本/红楼梦剧本.md` |
+| 台词本 | Trae LLM 根据 harness 生成 | `python3 pipeline/builders/lines.py --topic 红楼梦` | `剧本/台词本.txt` + `剧本/情绪本.txt` |
+| 语音清单 | harness 规则生成（0 token） | `python3 pipeline/builders/voice_tasks.py --topic 红楼梦` | `剧本/语音生成任务清单.yaml` |
+| 图像清单 | harness 规则生成（0 token） | `python3 pipeline/builders/image_tasks.py --topic 红楼梦` | `剧本/图像生成任务清单.yaml` |
+| 视频清单 | harness 规则生成（0 token） | `python3 pipeline/builders/video_tasks.py --topic 红楼梦` | `剧本/视频生成任务清单.yaml` |
+| 分镜头 | Trae LLM 根据 harness 生成 | `python3 pipeline/builders/storyboard.py --topic 红楼梦` | `分镜头脚本.md` |
 
 也可以走总调用的单步开关：
 

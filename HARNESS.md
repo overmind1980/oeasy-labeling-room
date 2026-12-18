@@ -13,16 +13,19 @@
              （机位池/运镜池/节奏池/角色动作池按权重抽；单人特写 95%；邻座必抽反应动作）
              照骨架写集配置（config/剧集/红楼梦.yaml）：补台词、展开动作描述
   → Step 1.5: python3 pipeline/episode_builder.py --topic 红楼梦
-             → 剧本 + 台词本 + 情绪本 + 3个任务清单 + 分镜头脚本 + 28个prompt/文本
-               （每镜：首帧/尾帧 + 视频提示词 + 台词文本）
-             （有台词镜头带 [本镜配音] 对白标注；视频提示词不含台词，自动安全自检）
+             → 6 个构建产物（来源分两类）：
+               【Trae LLM 根据 harness 生成】（需 LLM 撰写）
+                 剧本/{题目}剧本.md、剧本/台词本.txt、分镜头脚本.md
+               【harness 规则生成（0 token）】
+                 剧本/语音生成任务清单.yaml、剧本/图像生成任务清单.yaml、
+                 剧本/视频生成任务清单.yaml
+               + 每镜 4 个 prompt 文本（首帧/尾帧/视频提示词/台词.txt，prompt_engine.py · 0 token）
              （总调用；6 个子程序在 pipeline/builders/ 下，各自可单独跑）
-  → Step 2: python3 pipeline/tts_generator.py → 6 条配音.wav + 真实时长
+  → Step 2: python3 pipeline/tts_generator.py → 每条台词 配音.wav + 真实时长
   → Step 3: Agent 调 GenerateImage → 每个镜头 首帧.jpg（只生成首帧）
   → Step 4: Agent 调 GenerateVideo → 每个镜头 镜头视频.mp4（首帧 → 视频）
-            再跑 python3 pipeline/video_mute.py → 去掉视频自带音轨（成片声音只认 配音.wav）
+            ffmpeg -i 镜头视频.mp4 -an 镜头视频_无声.mp4（一行命令去掉音轨，成片声音只认 配音.wav）
   → Step 5: python3 pipeline/jianying_generator.py → 剪映 12 原生草稿（draft_info.json）
-            （退出剪映后）python3 pipeline/jianying_install.py → 装进剪映草稿列表
 ```
 
 **耗时**：Step 1.5 ~ 3 秒、Step 2 ~ 40 秒（0 LLM token）；Step 3/4 由 Agent 调工具。

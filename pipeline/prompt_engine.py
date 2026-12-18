@@ -55,7 +55,33 @@ sys.path.insert(0, str(ROOT))
 from pipeline.roles import (  # noqa: E402
     default_emotion, emotion_cfg, load_roles, subtitle_style, support_color, voice_cfg,
 )
-from pipeline.emotion_infer import emotion_for_shot  # noqa: E402
+
+# ---- 情绪推断（台词信号词匹配 config/情绪.yaml） ----
+_EMOTION_CFG = None
+
+def _emotion_cfg():
+    global _EMOTION_CFG
+    if _EMOTION_CFG is None:
+        _EMOTION_CFG = yaml.safe_load((ROOT / "config" / "情绪.yaml").read_text(encoding="utf-8")) or {}
+    return _EMOTION_CFG
+
+def emotion_for_shot(shot: dict):
+    """根据台词信号词匹配 config/情绪.yaml 推断情绪。"""
+    if shot.get("情绪"):
+        return shot["情绪"], "集 YAML 显式指定"
+    text = (shot.get("台词") or "").strip()
+    if not text:
+        return "平静", "无台词"
+    emotions = (_emotion_cfg().get("情绪") or {})
+    best_score, best_name, best_desc = 0, "平静", "匹配不到信号词"
+    for name, ec in emotions.items():
+        if not isinstance(ec, dict):
+            continue
+        signals = ec.get("信号词") or []
+        score = sum(len(s) for s in signals if s and s in text)
+        if score > best_score:
+            best_score, best_name, best_desc = score, name, ec.get("说明", "")
+    return best_name, best_desc
 
 
 def load_cfg() -> dict:

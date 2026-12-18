@@ -148,6 +148,12 @@ def probe_duration(path: Path) -> float:
 async def synth(text: str, voice: str, rate: str, pitch: str, out_mp3: Path,
                 volume: str = "+0%"):
     import edge_tts
+    # 兜底：剥离模板元信息。即使台词本里残留了【观点角度：xxx】，
+    # harness 框架层也不让 edge-tts 念这些括号标记。
+    from pipeline.lines_engine import strip_template_meta
+    text = strip_template_meta(text) or text
+    if not text.strip():
+        raise ValueError("台词为空，无法合成")
     com = edge_tts.Communicate(text, voice, rate=rate, pitch=pitch, volume=volume)
     await com.save(str(out_mp3))
 
