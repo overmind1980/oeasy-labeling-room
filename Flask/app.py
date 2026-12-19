@@ -107,32 +107,57 @@ def _build_prompts_stream(topic):
 # ========== 集 / 镜头扫描 ==========
 
 def list_episodes():
-    """扫描 episodes_output/ 下所有子文件夹作为可选集"""
-    result = []
-    if not EPISODES_ROOT.exists():
-        return result
+    """
+    发现所有可选集：优先扫 episodes_output/ 下的产物文件夹，
+    同时扫 config/剧集/*.yaml 作为候选（支持空仓库也能看到流程）。
+    两者去重合并。
+    """
+    result = {}  # name -> dict
     import yaml as _yaml
-    for d in sorted(EPISODES_ROOT.iterdir()):
-        if d.is_dir() and not d.name.startswith("."):
-            # 优先从 config/剧集/{name}.yaml 读真实镜头数
-            yaml_path = ROOT / "config" / "剧集" / f"{d.name}.yaml"
+
+    # 1) config/剧集/*.yaml 里的候选集（哪怕产物目录还没建）
+    config_shows = CONFIG_ROOT / "剧集"
+    if config_shows.exists():
+        for yf in sorted(config_shows.glob("*.yaml")):
+            name = yf.stem
             shots_count = None
-            if yaml_path.exists():
-                try:
-                    _y = _yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
-                    shots_count = len(_y.get("镜头", []) or _y.get("shots", [])) or None
-                except Exception:
-                    pass
-            if shots_count is None:
-                # fallback：按镜头号前缀去重（避免孤儿文件夹重复计数）
-                all_dirs = [x for x in d.iterdir() if x.is_dir() and x.name[:3].isdigit()]
-                shots_count = len(set(x.name[:3] for x in all_dirs))
-            result.append({
-                "name": d.name,
-                "path": str(d),
+            try:
+                _y = _yaml.safe_load(yf.read_text(encoding="utf-8"))
+                shots_count = len(_y.get("镜头", []) or _y.get("shots", [])) or None
+            except Exception:
+                pass
+            result[name] = {
+                "name": name,
+                "path": str(EPISODES_ROOT / name),
                 "shots_count": shots_count,
-            })
-    return result
+                "has_config": True,
+                "has_output": False,
+            }
+
+    # 2) episodes_output/ 下的产物文件夹（覆盖同名的 config 项，补 shots_count）
+    if EPISODES_ROOT.exists():
+        for d in sorted(EPISODES_ROOT.iterdir()):
+            if d.is_dir() and not d.name.startswith("."):
+                yaml_path = CONFIG_ROOT / "剧集" / f"{d.name}.yaml"
+                shots_count = None
+                if yaml_path.exists():
+                    try:
+                        _y = _yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
+                        shots_count = len(_y.get("镜头", []) or _y.get("shots", [])) or None
+                    except Exception:
+                        pass
+                if shots_count is None:
+                    all_dirs = [x for x in d.iterdir() if x.is_dir() and x.name[:3].isdigit()]
+                    shots_count = len(set(x.name[:3] for x in all_dirs))
+                result[d.name] = {
+                    "name": d.name,
+                    "path": str(d),
+                    "shots_count": shots_count,
+                    "has_config": yaml_path.exists(),
+                    "has_output": True,
+                }
+
+    return [result[k] for k in sorted(result.keys())]
 
 def get_episode_root(ep_name):
     """返回某集的根目录 Path"""
@@ -689,8 +714,13 @@ def api_pipeline(ep):
     文件真在就显示已完成，没生成就显示待执行。
     """
     ep_root = get_episode_root(ep)
-    if not ep_root.exists():
-        return jsonify({"error": "集不存在"}), 404
+
+    # 产物目录还没建没关系，只要 config/剧集/{ep}.yaml 存在就算"集存在"
+    yaml_path = ROOT / "config" / "剧集" / f"{ep}.yaml"
+    if not ep_root.exists() and not yaml_path.exists():
+        return jsonify({"error": "集不存在 —— episodes_output/ 和 config/剧集/ 里都没找到"}), 404
+    # 确保 ep_root 目录本身存在（后续脚本/图片会往里写）
+    ep_root.mkdir(parents=True, exist_ok=True)
 
     script_dir = ep_root / "剧本"
 
@@ -758,6 +788,14 @@ def api_pipeline(ep):
         except Exception:
             pass
 
+    # ---- 整体预览详情 ----
+    if has(f"整体预览/{ep}-整体预览.mp4"):
+        n_preview_str = f"✅ 整体预览视频已生成 · {n_start}/{n_shots} 张首帧 · 总时长 {total_dur:.1f}s"
+    elif n_start and dur_file.exists():
+        n_preview_str = f"素材就绪：{n_start}/{n_shots} 张首帧 · 配音时长已记录 → 点「生成整体预览」即可"
+    else:
+        n_preview_str = f"待素材：首帧 {n_start}/{n_shots} · 配音时长文件 {'✅' if dur_file.exists() else '❌'}"
+
     # 统计镜头文件夹里 prompt 文本的数量（步骤 4 的状态）
     n_prompts = 0
     ep_dir = ROOT / "episodes_output" / ep
@@ -769,7 +807,7 @@ def api_pipeline(ep):
     def side_of(seq):
         if seq <= 2: return "输入侧", "blue"
         if seq <= 4: return "构建侧", "emerald"
-        if seq <= 8: return "生产侧", "red"
+        if seq <= 9: return "生产侧", "red"
         return "收尾侧", "purple"
 
     def mk_btn(text, color, action, kind="primary", hint=""):
@@ -826,31 +864,41 @@ def api_pipeline(ep):
         elif seq == 7:
             B.append(mk_btn("🔄 刷新磁盘状态（图片会自动出现）", "red", "reloadAll()"))
             if status == "完成":
-                B.append(mk_btn("🎬 去生成镜头视频", "purple", "flowJump(8)", "secondary"))
+                B.append(mk_btn("🎥 去生成整体预览", "red", "flowJump(8)", "secondary"))
 
-        # 步骤 8：镜头视频（MCP GenerateVideo → Agent 在 Trae 里手动调）
+        # 步骤 8：整体预览（首帧图片 + 配音时长 → 幻灯片视频）
         elif seq == 8:
+            if status == "完成":
+                B.append(mk_btn("🎥 🔁 重新生成整体预览", "red", "generatePreview()", "secondary"))
+            else:
+                B.append(mk_btn("🎥 生成整体预览", "red", "generatePreview()"))
+            B.append(mk_btn("🔄 刷新磁盘状态", "slate", "reloadAll()", "secondary"))
+            if status == "完成":
+                B.append(mk_btn("🎬 去生成镜头视频", "red", "flowJump(9)", "secondary"))
+
+        # 步骤 9：镜头视频（MCP GenerateVideo → Agent 在 Trae 里手动调）
+        elif seq == 9:
             B.append(mk_btn("🔄 刷新磁盘状态（视频会自动出现）", "red", "reloadAll()"))
             if status == "完成":
-                B.append(mk_btn("🎞️ 去生成剪映工程", "purple", "flowJump(9)", "secondary"))
+                B.append(mk_btn("🎞️ 去生成剪映工程", "purple", "flowJump(10)", "secondary"))
 
-        # 步骤 9：剪映工程
-        elif seq == 9:
-            if status == "完成":
-                B.append(mk_btn("✅ 去导出成片", "purple", "flowJump(10)"))
-            else:
-                B.append(mk_btn("🎞️ 生成剪映工程草稿", "purple", "flowJump(9)"))
-
-        # 步骤 10：成片（剪映里手动微调+导出）
+        # 步骤 10：剪映工程
         elif seq == 10:
+            if status == "完成":
+                B.append(mk_btn("✅ 去导出成片", "purple", "flowJump(11)"))
+            else:
+                B.append(mk_btn("🎞️ 生成剪映工程草稿", "purple", "flowJump(10)"))
+
+        # 步骤 11：成片（剪映里手动微调+导出）
+        elif seq == 11:
             if status == "完成":
                 B.append(mk_btn("✅ 成片已生成 🎉", "purple", "", "secondary"))
             else:
                 # 成片是剪映里手动导出的，这里给一个空动作按钮 + 详情区有命令说明
                 B.append(mk_btn("✅ 剪映里微调 → 导出成片", "purple", "alert('成片导出需要在剪映里手动完成，\\n命令：cd 剪映草稿 && bash 合成.sh')"))
 
-        # 步骤 7/8 自己有刷新按钮了，跳过底部通用刷新
-        if seq not in (7, 8):
+        # 步骤 7/8/9 自己有刷新按钮了，跳过底部通用刷新
+        if seq not in (7, 8, 9):
             B.append(mk_btn("🔄 刷新磁盘状态", "slate", "reloadAll()", "secondary"))
         return B
 
@@ -858,14 +906,14 @@ def api_pipeline(ep):
         {
             "序号": 0, "图标": "🗺️", "标题": "主线流程描述",
             "副标题": "从一句话到一条成片，整条流水线",
-            "说明": "整条主线一共 11 步，你只需要参与第 2 步（输入题目）、"
+            "说明": "整条主线一共 12 步，你只需要参与第 2 步（输入题目）、"
                     "第 3 步（写一集配置），其余每一步都是脚本自动跑的。\n\n"
                     "【输入侧】0 了解流程 → 1 确认全局固定配置 → 2 输入题目\n"
                     "【构建侧】3 写一集配置 → 4 harness 规则层自动执行（建镜头文件夹 + 每镜 4 个 prompt）\n"
-                    "【生产侧】5 配音 → 6 组装首尾帧 prompt → 7 首帧图片 → 8 镜头视频\n"
-                    "【收尾侧】9 剪映工程 → 10 成片\n\n"
+                    "【生产侧】5 配音 → 6 组装首尾帧 prompt → 7 首帧图片 → 8 整体预览 → 9 镜头视频\n"
+                    "【收尾侧】10 剪映工程 → 11 成片\n\n"
                     "每一步的状态都是读磁盘上的实际产物算出来的——文件真在就是已完成。",
-            "产出": ["剧本/、分镜头脚本.md、镜头N/、剪映草稿/、成片/"],
+            "产出": ["剧本/、分镜头脚本.md、镜头N/、整体预览/、剪映草稿/、成片/"],
             "状态": "完成" if n_shots else "待执行",
         },
         {
@@ -1114,7 +1162,21 @@ def api_pipeline(ep):
             "可点击": True,
         },
         {
-            "序号": 8, "图标": "🎬", "标题": "生成镜头视频",
+            "序号": 8, "图标": "🎥", "标题": "整体预览",
+            "副标题": "首帧图片 + 配音时长 → ffmpeg 幻灯片",
+            "说明": "把每个镜头文件夹里的 首帧.jpg 拿出来，按 剧本/配音时长.json 里对应镜头的真实配音时长停留，"
+                    "ffmpeg 拼成幻灯片式的预览视频；同时把每个镜头的 配音.wav 按顺序接成一条音轨合进去——"
+                    "每帧停几秒、停哪一帧，都和配音严格对齐，整体节奏和成片时间轴完全一致，点开就能边看边听。\n\n"
+                    "这一步的意义：不用等镜头视频全部生成完，只要首帧图有了、配音有了，就能先把整条片子的"
+                    "节奏、镜头编排、时长分布、配音效果整体过一遍，有问题立刻改镜头表，省得后面返工。\n\n"
+                    "harness 规则层：ffmpeg concat demuxer 自动生成，无需 LLM token。",
+            "产出": [f"整体预览/{ep}-整体预览.mp4"],
+            "详情": f"{n_preview_str}",
+            "状态": "完成" if has(f"整体预览/{ep}-整体预览.mp4") else "待执行",
+            "可点击": True,
+        },
+        {
+            "序号": 9, "图标": "🎬", "标题": "生成镜头视频",
             "副标题": "Trae 内置 GenerateVideo",
             "说明": "对每个镜头调 GenerateVideo，串行，一个一个来。\n"
                     "只传首帧，让视频模型从首帧起动；prompt 直接读 视频提示词.txt 全文（已去台词/方言）。\n"
@@ -1130,7 +1192,7 @@ def api_pipeline(ep):
             "可点击": True,
         },
         {
-            "序号": 9, "图标": "🎞️", "标题": "生成剪映工程",
+            "序号": 10, "图标": "🎞️", "标题": "生成剪映工程",
             "副标题": "jianying_generator.py",
             "说明": "生成剪映 12 原生草稿：视频轨 + 音频轨 + 2 条字幕轨（对白 + 片尾卡）。\n"
                     "字幕带「鲸鱼：」「月亮：」这样的角色名前缀，颜色取该角色的应援色。\n"
@@ -1141,7 +1203,7 @@ def api_pipeline(ep):
             "状态": "完成" if has("剪映草稿/draft_info.json") else "待执行",
         },
         {
-            "序号": 10, "图标": "✅", "标题": "成片",
+            "序号": 11, "图标": "✅", "标题": "成片",
             "副标题": "成片/{ep}-最终成片.mp4",
             "说明": "把草稿导进剪映微调，或直接跑兜底脚本一键合成。",
             "产出": [f"成片/{ep}-最终成片.mp4"],
@@ -1404,6 +1466,118 @@ def api_config_episode():
         "数据": _yaml.safe_load(p.read_text(encoding="utf-8")),
     })
 
+# ========== 整体预览 ==========
+
+@app.route("/api/<ep>/generate/preview", methods=["POST"])
+def api_gen_preview(ep):
+    """
+    把每个镜头的 首帧.jpg 按 配音时长.json 的真实时长拼成幻灯片预览视频，
+    并把对应的 配音.wav 作为音轨合进去 —— 带声音的整体预览。
+    产物：整体预览/{ep}-整体预览.mp4
+    """
+    import tempfile
+
+    ep_root = get_episode_root(ep)
+    if not ep_root.exists():
+        return jsonify({"error": "集不存在"}), 404
+
+    shot_dirs = list_shot_dirs(ep_root)
+    if not shot_dirs:
+        return jsonify({"error": "没有镜头文件夹"}), 400
+
+    # 读配音时长
+    dur_file = ep_root / "剧本" / "配音时长.json"
+    if not dur_file.exists():
+        return jsonify({"error": "剧本/配音时长.json 不存在 —— 先跑步骤 5 生成配音"}), 400
+    try:
+        dur_map = {row["folder"]: float(row.get("duration") or 0)
+                   for row in json.loads(dur_file.read_text(encoding="utf-8"))
+                   if row.get("folder")}
+    except Exception as e:
+        return jsonify({"error": f"配音时长.json 解析失败：{e}"}), 400
+
+    # 挑选有首帧的镜头来拼接（缺素材的自动跳过）
+    picked = []
+    for d in shot_dirs:
+        if (d / "首帧.jpg").exists():
+            dur = dur_map.get(d.name, 0) or 3.0
+            picked.append((d, float(dur)))
+
+    if not picked:
+        return jsonify({"error": "没有可拼接的镜头 —— 至少需要 1 张 首帧.jpg"}), 400
+
+    out_dir = ep_root / "整体预览"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_file = out_dir / f"{ep}-整体预览.mp4"
+
+    # ---- 1. 视频 concat list：每张首帧停留对应时长 ----
+    video_list = out_dir / "_video_concat.txt"
+    vl = []
+    for d, dur in picked:
+        img = (d / "首帧.jpg").resolve()
+        vl.append(f"file '{img}'")
+        vl.append(f"duration {dur:.2f}")
+    vl.append(f"file '{(picked[-1][0] / '首帧.jpg').resolve()}'")
+    video_list.write_text("\n".join(vl) + "\n", encoding="utf-8")
+
+    # ---- 2. 音频 concat list：有配音用配音，无配音生成对应时长静音 ----
+    audio_list = out_dir / "_audio_concat.txt"
+    silent_tmp = []  # 生成的静音临时文件，最后清理
+    al = []
+    for d, dur in picked:
+        wav = d / "配音.wav"
+        if wav.exists():
+            al.append(f"file '{wav.resolve()}'")
+        else:
+            # 生成 dur 秒静音（单声道 24kHz，和配音一致）
+            swav = out_dir / f"_silent_{d.name}.wav"
+            subprocess.run(
+                ["ffmpeg", "-y", "-v", "error",
+                 "-f", "lavfi", "-i", f"anullsrc=r=24000:cl=mono",
+                 "-t", f"{dur:.2f}", str(swav)],
+                check=True, timeout=30)
+            silent_tmp.append(swav)
+            al.append(f"file '{swav.resolve()}'")
+    audio_list.write_text("\n".join(al) + "\n", encoding="utf-8")
+
+    # ---- 3. 一条 ffmpeg 同时拼视频 + 音频并合并 ----
+    cmd = [
+        "ffmpeg", "-y",
+        "-f", "concat", "-safe", "0", "-i", str(video_list),   # 视频输入
+        "-f", "concat", "-safe", "0", "-i", str(audio_list),   # 音频输入
+        "-vf", "scale=2560:1440:force_original_aspect_ratio=decrease,pad=2560:1440:(ow-iw)/2:(oh-ih)/2,setsar=1",
+        "-r", "30",
+        "-c:v", "libx264",
+        "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "128k",
+        "-shortest",
+        "-movflags", "+faststart",
+        str(out_file),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+
+    # 清理临时文件
+    video_list.unlink(missing_ok=True)
+    audio_list.unlink(missing_ok=True)
+    for f in silent_tmp:
+        f.unlink(missing_ok=True)
+
+    if proc.returncode != 0:
+        return jsonify({"error": f"ffmpeg 失败 (code={proc.returncode})\n{proc.stderr[-1000:]}"}), 500
+
+    # 算总时长 & 音轨统计
+    total_sec = sum(dur for _, dur in picked)
+    n_voice = sum(1 for d, _ in picked if (d / "配音.wav").exists())
+    return jsonify({
+        "ok": True,
+        "文件": str(out_file.relative_to(ROOT)),
+        "时长": f"{total_sec:.1f}s",
+        "镜头数": len(picked),
+        "有配音": n_voice,
+        "跳过": len(shot_dirs) - len(picked),
+    })
+
+
 # 静态文件服务
 @app.route("/files/<ep>/<path:filepath>")
 def serve_file(ep, filepath):
@@ -1628,4 +1802,4 @@ if __name__ == "__main__":
 ║   📐 空间规则见 config/镜头规则.yaml（座位/朝向/邻座挂接）  ║
 ╚══════════════════════════════════════════════════════════╝
 """)
-    app.run(host="0.0.0.0", port=port, debug=True)
+    app.run(host="0.0.0.0", port=port, debug=False, use_reloader=False)
