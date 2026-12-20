@@ -2016,7 +2016,31 @@ async function loadAndRenderFramePreview() {
   const d = await loadAssets();
   const shots = d['镜头'] || [];
 
-  host.innerHTML = '<div class="text-xs text-slate-400 mb-2">🖼️ 首尾帧预览（点击图片放大；可上传替换、改 prompt）</div><div class="space-y-3"></div>';
+  const needFirst = shots.filter(s => !s['已生成_首帧']);
+  const needEnd   = shots.filter(s => !s['已生成_尾帧'] && s['已生成_首帧']);  // 尾帧需要首帧为参考
+
+  let traeHint = '';
+  if (needFirst.length || needEnd.length) {
+    let lines = [];
+    for (const s of needFirst) {
+      lines.push(`· **首帧** ${s['shot_key']} / ${s['文件夹']}  → prompt=${s['文件夹']}/首帧.txt, 参考图=剧本/图像生成任务清单.yaml`);
+    }
+    for (const s of needEnd) {
+      lines.push(`· **尾帧** ${s['shot_key']} / ${s['文件夹']}  → prompt=${s['文件夹']}/尾帧.txt, 参考图=${s['文件夹']}/首帧.jpg`);
+    }
+    traeHint = `
+      <div class="bg-amber-900/30 border border-amber-700 rounded p-3 mb-3">
+        <div class="text-amber-300 font-bold text-xs mb-1">🤖 Trae，请生成以下帧（首帧 ${needFirst.length} · 尾帧 ${needEnd.length}）</div>
+        <pre class="text-[11px] text-amber-100 font-mono whitespace-pre-wrap leading-relaxed">${lines.join('\n')}</pre>
+        <div class="text-[10px] text-amber-400 mt-1">
+          GenerateImage 后自动跑 pipeline/image_postprocess.py --dir episodes_output/${currentEp} 擦水印
+        </div>
+      </div>`;
+  }
+
+  host.innerHTML = `${traeHint}
+    <div class="text-xs text-slate-400 mb-2">🖼️ 首尾帧预览（点击图片放大；可上传替换、改 prompt）</div>
+    <div class="space-y-3"></div>`;
   const wrap = host.querySelector('.space-y-3');
 
   let anyFrame = false;
@@ -2028,6 +2052,8 @@ async function loadAndRenderFramePreview() {
           <span class="text-[11px] text-slate-500 font-mono w-12">#${s['镜头']}</span>
           <span class="text-xs text-blue-300 font-bold">${s['说话人'] || '五人'}</span>
           <span class="text-[10px] text-slate-400">· ${s['景别'] || ''}</span>
+          ${s['已生成_首帧'] ? '<span class="text-[10px] text-emerald-400">✅首帧</span>' : '<span class="text-[10px] text-red-300">❌首帧待生成</span>'}
+          ${s['已生成_尾帧']   ? '<span class="text-[10px] text-emerald-400 ml-1">✅尾帧</span>' : '<span class="text-[10px] text-red-300 ml-1">❌尾帧待生成</span>'}
           <span class="flex-1"></span>
           <button onclick="editPrompt(${jq(s['文件夹'])}, ${jq(s['shot_key'])}, '首帧')"
                   class="text-[10px] bg-blue-900 hover:bg-blue-800 px-2 py-0.5 rounded">✏️ 改首帧 prompt</button>
@@ -2040,7 +2066,7 @@ async function loadAndRenderFramePreview() {
                  onclick="${s['首帧'] ? `openLightbox('${s['首帧']}')` : ''}">
               ${s['首帧']
                 ? `<img src="${s['首帧']}" class="w-full h-full object-cover" loading="lazy">`
-                : `<div class="w-full h-full flex items-center justify-center text-[10px] text-slate-600">首帧 待生成</div>`}
+                : `<div class="w-full h-full flex items-center justify-center text-[10px] text-slate-600">📷 首帧 待生成</div>`}
             </div>
             <label class="absolute top-1 right-1 text-[10px] bg-black/70 hover:bg-black/90 text-white px-1.5 py-0.5 rounded cursor-pointer" title="上传替换首帧">
               上传替换
@@ -2052,7 +2078,7 @@ async function loadAndRenderFramePreview() {
                  onclick="${s['尾帧'] ? `openLightbox('${s['尾帧']}')` : ''}">
               ${s['尾帧']
                 ? `<img src="${s['尾帧']}" class="w-full h-full object-cover" loading="lazy">`
-                : `<div class="w-full h-full flex items-center justify-center text-[10px] text-slate-600">尾帧 待生成</div>`}
+                : `<div class="w-full h-full flex items-center justify-center text-[10px] text-slate-600">🎬 尾帧 待生成${s['已生成_首帧']?'':'（先有首帧）'}</div>`}
             </div>
             <label class="absolute top-1 right-1 text-[10px] bg-black/70 hover:bg-black/90 text-white px-1.5 py-0.5 rounded cursor-pointer" title="上传替换尾帧">
               上传替换
@@ -2063,7 +2089,7 @@ async function loadAndRenderFramePreview() {
       </div>`;
     wrap.insertAdjacentHTML('beforeend', shotRow);
   }
-  if (!anyFrame) {
+  if (!anyFrame && !traeHint) {
     host.innerHTML = '<div class="text-slate-500 text-xs py-2">（还没生成任何首尾帧；生成后可在这里直接替换 / 改 prompt）</div>';
   }
 }
@@ -2163,35 +2189,70 @@ async function uploadMedia(folder, kind, input) {
 
 // --- 步骤 8：视频预览（含上传替换）---
 async function loadAndRenderVideoPreview() {
-  const host = document.getElementById('step8-video-preview');
+  const host = document.getElementById('step9-video-preview');
   if (!host) return;
   host.innerHTML = '<span class="text-slate-500 text-xs">加载中...</span>';
   const d = await loadAssets();
   const shots = d['镜头'] || [];
   const withVideo = shots.filter(s => s['视频']);
-  host.innerHTML = `<div class="text-xs text-slate-400 mb-2">🎬 镜头视频：${withVideo.length}/${shots.length} 条已生成</div>
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>`;
-  const grid = host.querySelector('.grid');
+  const needVideo = shots.filter(s => !s['视频']);
+
+  let traeHint = '';
+  if (needVideo.length) {
+    const list = needVideo.map(s => `· **${s['shot_key']}** ${s['文件夹']} — 首帧已${s['首帧']?'✅':'❌'}，视频提示词 已有，GenerateVideo prompt=${s['shot_key']}/视频提示词.txt`).join('\n');
+    traeHint = `
+      <div class="bg-amber-900/30 border border-amber-700 rounded p-3 mb-3">
+        <div class="text-amber-300 font-bold text-xs mb-1">🤖 Trae，请生成以下镜头的视频（${needVideo.length} 条）</div>
+        <pre class="text-[11px] text-amber-100 font-mono whitespace-pre-wrap leading-relaxed">${list}</pre>
+        <div class="text-[10px] text-amber-400 mt-1">
+          每个镜头：GenerateVideo(image_paths=[首帧.jpg], prompt=视频提示词.txt) → ffmpeg -an 去音轨
+        </div>
+      </div>`;
+  }
+
+  host.innerHTML = `
+    ${traeHint}
+    <div class="text-xs text-slate-400 mb-2">🎬 镜头视频：${withVideo.length}/${shots.length} 条已生成</div>
+    <div class="space-y-3"></div>`;
+  const wrap = host.querySelector('.space-y-3');
   for (const s of shots) {
-    let body;
-    if (s['视频']) {
-      body = `
-        <video controls preload="metadata" class="w-full rounded bg-slate-900" src="${s['视频']}"></video>`;
-    } else {
-      body = `<div class="aspect-video bg-slate-900 border border-dashed border-slate-700 rounded flex items-center justify-center text-[10px] text-slate-500">（待生成 · 可上传替换）</div>`;
-    }
-    grid.insertAdjacentHTML('beforeend', `
-      <div class="bg-slate-800 border border-slate-600 rounded p-2">
-        ${body}
-        <div class="flex items-center gap-2 mt-2">
-          <span class="text-[10px] text-slate-500 font-mono">#${s['镜头']}</span>
-          <span class="text-xs text-blue-300">${s['说话人'] || '五人'}</span>
-          <label class="ml-auto text-[10px] bg-slate-700 hover:bg-slate-600 px-2 py-0.5 rounded cursor-pointer">
-            ${s['视频'] ? '📤 替换' : '📤 上传'}
+    const videoOk = !!s['视频'];
+    const firstOk = !!s['首帧'];
+    const shotRow = `
+      <div class="bg-slate-800 border border-slate-700 rounded p-3">
+        <div class="flex items-center gap-2 mb-2">
+          <span class="text-[11px] text-slate-500 font-mono w-12">#${s['镜头']}</span>
+          <span class="text-xs text-blue-300 font-bold">${s['说话人'] || '五人'}</span>
+          <span class="text-[10px] text-slate-400">· ${s['景别'] || ''}</span>
+          ${videoOk ? '<span class="text-[10px] text-emerald-400">✅ 视频已生成</span>' : '<span class="text-[10px] text-red-300">❌ 视频待生成</span>'}
+          <span class="flex-1"></span>
+          <label class="text-[10px] bg-slate-700 hover:bg-slate-600 px-2 py-0.5 rounded cursor-pointer">
+            ${videoOk ? '📤 替换视频' : '📤 上传视频'}
             <input type="file" accept="video/*" class="hidden" onchange="uploadMedia(${jq(s['文件夹'])}, '视频', this)">
           </label>
         </div>
-      </div>`);
+        <div class="grid grid-cols-[240px_1fr] gap-3 items-start">
+          <div>
+            ${videoOk
+              ? `<video controls preload="metadata" class="w-full rounded bg-slate-900" src="${s['视频']}"></video>`
+              : `<div class="aspect-video bg-slate-900 border border-dashed border-slate-700 rounded flex items-center justify-center">
+                   ${firstOk
+                     ? `<img src="${s['首帧']}" class="w-full h-full object-cover opacity-50">
+                        <div class="absolute text-[10px] text-amber-300 font-bold">📹 待视频化</div>`
+                     : `<div class="text-[10px] text-slate-600">首帧也待生成</div>`}
+                 </div>`}
+          </div>
+          <div class="bg-slate-900/60 border border-slate-700 rounded p-2">
+            <div class="text-[10px] text-slate-500 mb-1">📋 视频提示词.txt（Trae 请以此为 prompt）</div>
+            <pre class="text-[11px] text-slate-300 font-mono whitespace-pre-wrap leading-snug max-h-24 overflow-auto">${s['视频_prompt'] || '（还没生成视频提示词）'}</pre>
+            <div class="text-[10px] text-slate-500 mt-1">
+              首帧: ${firstOk ? '✅ ' + (s['首帧']||'').split('/').slice(-1)[0] : '❌ 待生成'}
+              · 台词: ${s['台词原文'] ? '有 · ' + (s['台词原文'].length>30?s['台词原文'].slice(0,30)+'...':s['台词原文']) : '无'}
+            </div>
+          </div>
+        </div>
+      </div>`;
+    wrap.insertAdjacentHTML('beforeend', shotRow);
   }
 }
 

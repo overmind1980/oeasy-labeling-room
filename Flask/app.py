@@ -1157,7 +1157,7 @@ def api_pipeline(ep):
             "说明": "Agent 调 GenerateImage，把 prompt 作为文生图提示词，输出 2560x1440 的首帧。\n"
                     "⚠️ 只生成首帧，不做首尾帧插值——独立生成的首尾帧房间布局会变，插值会让画面变形。\n"
                     "⚠️ 工具不覆盖已存在的文件，会另存成 _1，所以生成前必须先删旧图（Flask 已内置）。",
-            "产出": [f"{n_shots} 个镜头文件夹里的 首帧.jpg"],
+            "产出": ["每镜头一行：首帧/尾帧 缩略图 + 改 prompt + 上传替换 + Trae 提示"],
             "详情": f"{n_start}/{n_shots} 张首帧已生成 · {n_end}/{n_shots} 张尾帧已生成",
             "状态": "完成" if n_start == n_shots and n_shots else ("部分完成" if n_start else "待执行"),
             "可点击": True,
@@ -1187,7 +1187,7 @@ def api_pipeline(ep):
                     "⚠️ 不要把 首帧.txt 里的台词原文 / 方言词粘进视频 prompt，会触发内容安全审核"
                     "（code=2001 video security check failed）——harness 已自动生成安全版 视频提示词.txt，"
                     "台词/方言在 prompt_engine.py 组装时就剥掉了。",
-            "产出": [f"{n_shots} 个镜头文件夹里的 镜头视频.mp4"],
+            "产出": ["每镜头一行：视频播放器 + 视频提示词 + 首帧缩略图 + Trae 提示"],
             "详情": f"{n_video}/{n_shots} 个镜头视频已生成",
             "状态": "完成" if n_video == n_shots and n_shots else ("部分完成" if n_video else "待执行"),
             "可点击": True,
