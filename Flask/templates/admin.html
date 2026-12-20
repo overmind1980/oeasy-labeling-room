@@ -2161,9 +2161,9 @@ async function uploadMedia(folder, kind, input) {
   }
 }
 
-// --- 步骤 8：视频预览（含上传替换）---
+// --- 步骤 9：镜头视频预览（含上传替换）---
 async function loadAndRenderVideoPreview() {
-  const host = document.getElementById('step8-video-preview');
+  const host = document.getElementById('step9-video-preview');
   if (!host) return;
   host.innerHTML = '<span class="text-slate-500 text-xs">加载中...</span>';
   const d = await loadAssets();
@@ -2195,9 +2195,9 @@ async function loadAndRenderVideoPreview() {
   }
 }
 
-// ===== 步骤 9：整体预览 =====
+// ===== 步骤 8：整体预览 =====
 async function loadAndRenderPreview() {
-  const host = document.getElementById('step9-preview');
+  const host = document.getElementById('step8-preview');
   if (!host) return;
   // 拼预览视频 URL
   const ep = currentEp;
