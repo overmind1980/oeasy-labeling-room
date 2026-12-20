@@ -2161,9 +2161,9 @@ async function uploadMedia(folder, kind, input) {
   }
 }
 
-// --- 步骤 9：镜头视频预览（含上传替换）---
+// --- 步骤 8：视频预览（含上传替换）---
 async function loadAndRenderVideoPreview() {
-  const host = document.getElementById('step9-video-preview');
+  const host = document.getElementById('step8-video-preview');
   if (!host) return;
   host.innerHTML = '<span class="text-slate-500 text-xs">加载中...</span>';
   const d = await loadAssets();
@@ -2195,7 +2195,7 @@ async function loadAndRenderVideoPreview() {
   }
 }
 
-// ===== 步骤 8：整体预览 =====
+// ===== 步骤 8：整体预览（带声音的幻灯片视频内嵌播放器）=====
 async function loadAndRenderPreview() {
   const host = document.getElementById('step8-preview');
   if (!host) return;
@@ -2225,6 +2225,125 @@ async function loadAndRenderPreview() {
       </div>`;
   }
 }
+
+// ===== 🚀 一键流水线 =====
+async function runPipeline() {
+  if (!confirm(`确定对 "${currentEp}" 启动一键流水线？\n\n会自动跑 0→11 步骤，遇到需要 Trae LLM/MCP 的步骤会停住让你接手。`)) return;
+
+  flashMsg('🚀 启动流水线，后台跑 pipeline/episode_runner.py ...', 3000);
+
+  // 1. 启动 runner
+  let res = await fetch(`/api/${encodeURIComponent(currentEp)}/pipeline/run`, {method: 'POST'});
+  let r = await res.json();
+  if (!res.ok || r.error) { flashMsg('❌ ' + (r.error || '启动失败'), 5000); return; }
+  flashMsg(`✅ runner 已启动 · pid=${r.pid} · 日志=${r.日志}`, 3000);
+
+  // 2. 每 3 秒轮询进度，直到完成或停住
+  await pollPipelineProgress();
+}
+
+async function pollPipelineProgress() {
+  const STEP_ICONS = {0:'🗺️',1:'⚙️',2:'🎯',3:'📝',4:'🏗️',5:'🎤',6:'📝',7:'🖼️',8:'🎥',9:'🎬',10:'🎞️',11:'✅'};
+  const MAX_WAIT = 180;  // 最多等 3 分钟（超过就停，防止 runner 挂死）
+  let waited = 0;
+
+  while (waited < MAX_WAIT) {
+    await new Promise(r => setTimeout(r, 3000));
+    waited += 3;
+
+    let resp;
+    try { resp = await fetch(`/api/${encodeURIComponent(currentEp)}/progress`); } catch { continue; }
+    const data = await resp.json();
+    if (!data.步骤 || data.步骤.length === 0) continue;
+
+    const cur = data.当前步骤;
+    const curStep = data.步骤.find(s => s.序号 === cur);
+    if (!curStep) continue;
+
+    const status = curStep.状态;
+    const mark = {'完成':'✅','需LLM介入':'🤖','失败':'❌','待执行':'⏳'}.get(status,'?');
+    flashMsg(`📊 进度 [${waited}s] ${mark} 步骤${cur} ${curStep.标题}`, 2500);
+
+    // 刷新页面（让 pipeline 卡片显示最新状态和产物预览）
+    if (cur >= 0 && cur <= 11) {
+      flowJump(cur);  // 跳当前步骤
+      reloadAll();
+    }
+
+    if (status === '需LLM介入') {
+      // runner 停住了，弹出 task 清单给 Trae LLM 看
+      if (data.llm_task) {
+        showLLMTaskModal(data.llm_task);
+      }
+      return;
+    }
+
+    if (status === '失败') {
+      flashMsg(`❌ 步骤 ${cur} 失败，流水线停住了。去日志里看原因。`, 8000);
+      return;
+    }
+
+    if (cur === 11 && status === '完成') {
+      flashMsg('🎉 全部 12 步完成！剪映里导入草稿就能看成片。', 8000);
+      reloadAll();
+      return;
+    }
+
+    // 如果当前步骤已完成，但还有下一个待执行，继续等 runner 跑
+    // 如果当前步骤 > 之前看到的（runner 已往前跑了），也继续等
+  }
+
+  flashMsg('⏰ 轮询超时（3分钟）。runner 可能在后台继续跑，手动刷新看进度。', 5000);
+}
+
+function showLLMTaskModal(task) {
+  const esc = (s) => String(s||'').replace(/[<>]/g, c => c==='<' ? '＜' : '＞');
+  const modal = document.createElement('div');
+  modal.className = 'modal-dialog';
+  modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:20000;display:flex;align-items:center;justify-content:center;';
+  modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+
+  const shotList = (task['镜头清单'] || []).map(s =>
+    `<div class="text-[11px] text-slate-300 font-mono bg-slate-900/70 border border-slate-700 rounded px-2 py-1 mb-1">
+       📂 ${esc(s.folder)}
+       ${s.prompt_txt ? `<br>　prompt: ${esc(s.prompt_txt.split('/').slice(-2).join('/'))}` : ''}
+       ${s.首帧 ? `<br>　首帧: ${esc(s.首帧.split('/').slice(-2).join('/'))}` : ''}
+     </div>`
+  ).join('');
+
+  modal.innerHTML = `
+    <div class="bg-slate-800 border-2 border-amber-500 rounded-lg p-4 w-[min(900px,95vw)] h-[min(85vh,750px)] flex flex-col" style="border-radius:12px">
+      <div class="flex items-center justify-between mb-3">
+        <h5 class="font-bold text-amber-300">🤖 Trae LLM 请接手：步骤 ${task['步骤']} ${esc(task['标题'])}</h5>
+        <button onclick="this.closest('.modal-dialog').remove()" class="text-slate-400 hover:text-white">✕</button>
+      </div>
+      <div class="flex-1 bg-slate-900 border border-slate-700 rounded p-3 overflow-auto">
+        <div class="text-sm text-amber-200 font-bold mb-2">📋 怎么做</div>
+        <pre class="text-[12px] text-slate-200 font-mono whitespace-pre-wrap leading-relaxed mb-3">${esc(task['怎么做'] || '')}</pre>
+        <div class="text-sm text-amber-200 font-bold mb-2">🔧 MCP 工具</div>
+        <div class="text-[12px] text-slate-300 mb-3">${esc(task['MCP'] || '')}</div>
+        ${task['待生成镜头数'] != null ? `<div class="text-sm text-amber-200 font-bold mb-2">📸 待生成镜头 (${task['待生成镜头数']})</div>${shotList}` : ''}
+      </div>
+      <div class="flex gap-2 mt-3 justify-end">
+        <button onclick="this.closest('.modal-dialog').remove()" class="bg-slate-700 hover:bg-slate-600 px-4 py-1.5 rounded text-sm">好的，我去跑</button>
+      </div>
+    </div>`;
+  document.body.appendChild(modal);
+  flashMsg('📢 runner 停住了！需要 Trae LLM 弹窗里列出的 MCP 工具介入。', 10000);
+}
+
+// 把 runner 的 llm_task 自动推给前端
+async function checkAndNotifyLLMTask() {
+  const ep = currentEp;
+  let resp;
+  try { resp = await fetch(`/api/${encodeURIComponent(ep)}/progress`); } catch { return; }
+  const data = await resp.json();
+  if (data.llm_task && !window.__last_llm_task_shown) {
+    window.__last_llm_task_shown = data.llm_task['步骤'];
+    showLLMTaskModal(data.llm_task);
+  }
+}
+setInterval(checkAndNotifyLLMTask, 10000);  // 每 10 秒检查一次 runner 有没有停住
 
 async function generatePreview() {
   const btn = document.querySelector('#step8-preview button');

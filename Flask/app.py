@@ -832,9 +832,10 @@ def api_pipeline(ep):
         elif seq == 1:
             B.append(mk_btn("📝 写一集 YAML", "emerald", "flowJump(3)"))
 
-        # 步骤 2：输入题目 → 下一步
+        # 步骤 2：输入题目 → 一键流水线
         elif seq == 2:
             B.append(mk_btn("📝 写一集 YAML", "emerald", "flowJump(3)"))
+            B.append(mk_btn("🚀 一键流水线（0→11）", "violet", "runPipeline()", "secondary"))
 
         # 步骤 3：写一集配置
         elif seq == 3:
@@ -1576,6 +1577,62 @@ def api_gen_preview(ep):
         "有配音": n_voice,
         "跳过": len(shot_dirs) - len(picked),
     })
+
+
+# ========== 流水线 harness ==========
+
+@app.route("/api/<ep>/progress")
+def api_get_progress(ep):
+    """读 剧本/流水线进度.json（runner 每步写完就更新）"""
+    p = ROOT / "episodes_output" / ep / "剧本" / "流水线进度.json"
+    if not p.exists():
+        return jsonify({"集": ep, "总步骤": 12, "步骤": [], "当前步骤": -1,
+                        "说明": "还没跑过流水线。点步骤 2 的 🚀 一键流水线开始。"})
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except Exception as e:
+        return jsonify({"error": f"进度文件坏了：{e}"}), 500
+    return jsonify(d)
+
+
+@app.route("/api/<ep>/pipeline/run", methods=["POST"])
+def api_pipeline_run(ep):
+    """
+    一键启动流水线（后台跑 runner.py）。
+    query: ?step=N  → LLM 回报步骤 N 已完成，从 N+1 继续
+           ?resume=1 → 从中断点继续
+    """
+    from pathlib import Path as _P
+
+    # 保证 config yaml 在
+    cfg = ROOT / "config" / "剧集" / f"{ep}.yaml"
+    if not cfg.exists():
+        return jsonify({"error": f"config/剧集/{ep}.yaml 不存在 —— 先让 Trae LLM 写这个文件"}), 400
+
+    # 后台启动 runner
+    script = ROOT / "pipeline" / "episode_runner.py"
+    args = [sys.executable, str(script), "--topic", ep]
+
+    step_done = request.args.get("step", "").strip()
+    resume = request.args.get("resume", "").strip()
+    if step_done.isdigit():
+        args += ["--step-done", step_done]
+    elif resume:
+        args += ["--resume"]
+
+    log_dir = ROOT / "episodes_output" / ep / "剧本"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log = log_dir / "流水线.log"
+
+    try:
+        f = open(log, "a", encoding="utf-8")
+    except Exception:
+        f = open(log, "a")
+    f.write(f"\n=== {datetime.datetime.now():%H:%M:%S} 启动 pipeline: {' '.join(args)} ===\n")
+    f.flush()
+
+    proc = subprocess.Popen(args, stdout=f, stderr=f, cwd=str(ROOT))
+    return jsonify({"ok": True, "pid": proc.pid, "日志": str(log.relative_to(ROOT))})
 
 
 # 静态文件服务
