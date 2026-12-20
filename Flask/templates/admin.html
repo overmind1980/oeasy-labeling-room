@@ -2032,8 +2032,9 @@ async function loadAndRenderFramePreview() {
       <div class="bg-amber-900/30 border border-amber-700 rounded p-3 mb-3">
         <div class="text-amber-300 font-bold text-xs mb-1">🤖 Trae，请生成以下帧（首帧 ${needFirst.length} · 尾帧 ${needEnd.length}）</div>
         <pre class="text-[11px] text-amber-100 font-mono whitespace-pre-wrap leading-relaxed">${lines.join('\n')}</pre>
-        <div class="text-[10px] text-amber-400 mt-1">
-          GenerateImage 后自动跑 pipeline/image_postprocess.py --dir episodes_output/${currentEp} 擦水印
+        <div class="text-[10px] text-amber-400 mt-1 border-t border-amber-800/60 pt-2">
+          ⚠️ Trae 里请切到 <b class="text-amber-200">MiniMax</b> 模型再调 GenerateImage
+          · 生成后自动跑 pipeline/image_postprocess.py --dir episodes_output/${currentEp} 擦水印
         </div>
       </div>`;
   }
@@ -2221,6 +2222,7 @@ async function loadAndRenderVideoPreview() {
         <div class="text-amber-300 font-bold text-xs mb-2">🤖 Trae，请按 harness 规则生成以下 ${needVideo.length} 个镜头的视频（topic=${topic}）</div>
         <pre class="text-[11px] text-amber-100 font-mono whitespace-pre-wrap leading-relaxed mb-2">${list}</pre>
         <div class="text-[10px] text-amber-400 border-t border-amber-800/60 pt-2">
+          ⚠️ <b class="text-amber-200">Trae 里请先切到 MiniMax 模型</b>再调 GenerateVideo<br>
           🔧 工具: MCP GenerateVideo（内置） · image_paths=[首帧.jpg] · prompt=视频提示词.txt · duration 不要传（有 bug）<br>
           📋 规则: 只传首帧起视频，视频提示词已剥台词/方言避免安全审核，成片声音只来自 配音.wav<br>
           ✅ 生成后: ffmpeg -i 镜头视频.mp4 -an 镜头视频.mp4 → 刷新本页面即可看到
