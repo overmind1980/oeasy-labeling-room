@@ -2199,13 +2199,31 @@ async function loadAndRenderVideoPreview() {
 
   let traeHint = '';
   if (needVideo.length) {
-    const list = needVideo.map(s => `· **${s['shot_key']}** ${s['文件夹']} — 首帧已${s['首帧']?'✅':'❌'}，视频提示词 已有，GenerateVideo prompt=${s['shot_key']}/视频提示词.txt`).join('\n');
+    const topic = currentEp;
+    const list = needVideo.map((s, i) => {
+      const shot_num = s['镜头'];
+      const who = s['说话人'] || '无特定角色';
+      const shot_type = s['景别'] || '';
+      const folder = s['文件夹'];
+      const first_path = s['首帧'] ? `episodes_output/${topic}/${folder}/首帧.jpg` : '（❌ 先去步骤7生成首帧）';
+      const end_path = `episodes_output/${topic}/${folder}/尾帧.jpg`;
+      const prompt_path = `episodes_output/${topic}/${folder}/视频提示词.txt`;
+      const out_path = `episodes_output/${topic}/${folder}/镜头视频.mp4`;
+      const line1 = `${i+1}. **镜头${shot_num}** ${folder} — ${who} · ${shot_type}`;
+      const line2 = `   用首帧作参考图起动视频，prompt 读 视频提示词.txt`;
+      const line3 = `   输入 首帧=${first_path} · 尾帧(参考)=${end_path} · prompt=${prompt_path}`;
+      const line4 = `   输出 → ${out_path}，完事后 ffmpeg -an 去音轨`;
+      return `${line1}\n${line2}\n${line3}\n${line4}`;
+    }).join('\n\n');
+
     traeHint = `
       <div class="bg-amber-900/30 border border-amber-700 rounded p-3 mb-3">
-        <div class="text-amber-300 font-bold text-xs mb-1">🤖 Trae，请生成以下镜头的视频（${needVideo.length} 条）</div>
-        <pre class="text-[11px] text-amber-100 font-mono whitespace-pre-wrap leading-relaxed">${list}</pre>
-        <div class="text-[10px] text-amber-400 mt-1">
-          每个镜头：GenerateVideo(image_paths=[首帧.jpg], prompt=视频提示词.txt) → ffmpeg -an 去音轨
+        <div class="text-amber-300 font-bold text-xs mb-2">🤖 Trae，请按 harness 规则生成以下 ${needVideo.length} 个镜头的视频（topic=${topic}）</div>
+        <pre class="text-[11px] text-amber-100 font-mono whitespace-pre-wrap leading-relaxed mb-2">${list}</pre>
+        <div class="text-[10px] text-amber-400 border-t border-amber-800/60 pt-2">
+          🔧 工具: MCP GenerateVideo（内置） · image_paths=[首帧.jpg] · prompt=视频提示词.txt · duration 不要传（有 bug）<br>
+          📋 规则: 只传首帧起视频，视频提示词已剥台词/方言避免安全审核，成片声音只来自 配音.wav<br>
+          ✅ 生成后: ffmpeg -i 镜头视频.mp4 -an 镜头视频.mp4 → 刷新本页面即可看到
         </div>
       </div>`;
   }
