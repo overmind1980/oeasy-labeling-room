@@ -22,6 +22,7 @@ import uuid
 import base64
 import struct
 import subprocess
+import sys
 import threading
 import os
 from pathlib import Path
@@ -349,6 +350,19 @@ def api_voice_stream(ep):
     return resp
 
 
+def _video_has_audio(video_path: Path) -> bool:
+    """视频里是否还有音频流（判断是否需要跑一次后处理）。"""
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "a",
+             "-show_entries", "stream=index", "-of", "csv=p=0", str(video_path)],
+            capture_output=True, text=True, timeout=30,
+        ).stdout.strip()
+        return bool(out)
+    except Exception:
+        return False
+
+
 @app.route("/api/<ep>/assets")
 def api_ep_assets(ep):
     """
@@ -356,6 +370,8 @@ def api_ep_assets(ep):
       配音、首帧、尾帧、视频（文件路径）
       台词原文、情绪、首帧/尾帧/视频 prompt（可改的文本）
       文件夹 → 镜头号映射
+
+    顺带做视频后处理（擦水印 + 去音轨），只在还有音轨时跑一次。
     """
     import yaml as _yaml
 
@@ -455,6 +471,23 @@ def api_ep_assets(ep):
             elif f.suffix in (".wav", ".mp3") and ("配音" in f.stem or f.stem == "配音"):
                 item["配音"] = rel; item["已生成_配音"] = True
         assets.append(item)
+
+    # 视频自动后处理：擦右下角「AI生成」印记 + 去音轨。
+    # 视频是 Trae 里 GenerateVideo 生成的，模型自带印记、且带无人声的环境音，
+    # 成片声音只来自 TTS 配音，所以统一在这里收口。
+    # 用「还有音轨」作为判据，已处理过的不会再重复跑。
+    for item in assets:
+        vid = ep_dir / item["文件夹"] / "镜头视频.mp4"
+        if not vid.exists():
+            continue
+        try:
+            if _video_has_audio(vid):
+                sys.path.insert(0, str(ROOT / "pipeline"))
+                from image_postprocess import remove_video_watermark
+                if remove_video_watermark(vid, backup=True):
+                    print(f"[assets] ✅ 视频后处理：{item['文件夹']}/镜头视频.mp4")
+        except Exception as e:
+            print(f"[assets] ⚠️ 视频后处理失败 {item['文件夹']}: {e}")
 
     return jsonify({"集": ep, "镜头数": len(assets), "镜头": assets})
 
