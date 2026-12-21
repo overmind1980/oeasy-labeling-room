@@ -219,26 +219,39 @@ def llm_task_for(topic: str, seq: int, step_def: dict) -> dict:
         )
 
     elif seq == 7:
-        # 列出所有需要 GenerateImage 的首帧.txt
+        # 列出所有需要 GenerateImage 的首帧.txt / 尾帧.txt
         shots = []
         for sd in sorted(ep_dir.iterdir()):
             if not sd.is_dir() or not sd.name[:3].isdigit():
                 continue
-            prompt_txt = sd / "首帧.txt"
-            if prompt_txt.exists() and not (sd / "首帧.jpg").exists():
+            # 首帧：没有首帧.jpg 才需要生成
+            first_prompt = sd / "首帧.txt"
+            if first_prompt.exists() and not (sd / "首帧.jpg").exists():
                 shots.append({
                     "folder": sd.name,
-                    "prompt_txt": str(prompt_txt),
+                    "帧": "首帧",
+                    "prompt_txt": str(first_prompt),
                     "参考图清单": f"剧本/图像生成任务清单.yaml 里找这个镜头",
                     "输出": str(sd / "首帧.jpg"),
+                })
+            # 尾帧：必须以首帧为参考图；首帧还没生成就不能做尾帧
+            end_prompt = sd / "尾帧.txt"
+            if end_prompt.exists() and (sd / "首帧.jpg").exists() and not (sd / "尾帧.jpg").exists():
+                shots.append({
+                    "folder": sd.name,
+                    "帧": "尾帧",
+                    "prompt_txt": str(end_prompt),
+                    "参考图清单": [str(sd / "首帧.jpg")],
+                    "输出": str(sd / "尾帧.jpg"),
                 })
         task["MCP"] = "GenerateImage（内置）"
         task["待生成镜头数"] = len(shots)
         task["镜头清单"] = shots
         task["怎么做"] = (
-            "1. 逐个调 GenerateImage，prompt 读 首帧.txt 全文\n"
-            "2. image_paths 读剧本/图像生成任务清单.yaml 里对应的参考图列表\n"
-            "3. path 设为 folder/首帧（GenerateImage 会自动加 .jpg）\n"
+            "1. 逐个调 GenerateImage，prompt 读对应的 首帧.txt / 尾帧.txt 全文\n"
+            "2. 首帧的 image_paths 读剧本/图像生成任务清单.yaml 里对应的参考图列表\n"
+            "   尾帧的 image_paths 固定为该镜头的 首帧.jpg（尾帧必须以首帧为参考）\n"
+            "3. path 设为 folder/首帧 或 folder/尾帧（GenerateImage 会自动加 .jpg）\n"
             "4. 全部生成完 → python3 pipeline/image_postprocess.py --dir episodes_output/{topic}\n"
             "5. 擦水印完 → 调本脚本 `--step-done 7` 继续"
         )
@@ -250,11 +263,13 @@ def llm_task_for(topic: str, seq: int, step_def: dict) -> dict:
                 continue
             video_prompt = sd / "视频提示词.txt"
             first_frame = sd / "首帧.jpg"
+            end_frame = sd / "尾帧.jpg"
             if video_prompt.exists() and first_frame.exists() and not (sd / "镜头视频.mp4").exists():
                 shots.append({
                     "folder": sd.name,
                     "prompt_txt": str(video_prompt),
                     "首帧": str(first_frame),
+                    "尾帧": str(end_frame) if end_frame.exists() else None,
                     "输出": str(sd / "镜头视频.mp4"),
                 })
         task["MCP"] = "GenerateVideo（内置）"
@@ -262,9 +277,12 @@ def llm_task_for(topic: str, seq: int, step_def: dict) -> dict:
         task["镜头清单"] = shots
         task["怎么做"] = (
             "1. 逐个调 GenerateVideo，prompt 读 视频提示词.txt 全文\n"
-            "2. 加 image_paths=[首帧.jpg]，duration 不要传（有 bug）\n"
-            "3. 生成完跑 ffmpeg -i 镜头视频.mp4 -an 镜头视频.mp4 去音轨\n"
-            "4. 全部完成 → 调本脚本 `--step-done 9`"
+            "2. image_paths=[首帧.jpg, 尾帧.jpg]（数组顺序即 <图片1>首帧起、<图片2>尾帧止），"
+            "duration 不要传（有 bug）\n"
+            "3. 画面必须从 <图片1> 的姿态构图开始，连续运动到 <图片2> 的姿态构图结束\n"
+            "4. 每条生成完跑 python3 pipeline/image_postprocess.py --video {输出} "
+            "（一步擦右下角「AI生成」印记 + 去音轨）\n"
+            "5. 全部完成 → 调本脚本 `--step-done 9`"
         )
 
     return task
