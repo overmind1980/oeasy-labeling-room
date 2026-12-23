@@ -402,8 +402,8 @@ function renderFlow() {
     const GROUPS = [
       {名字: '输入侧', 图标: '🗺️', 配色: 'from-blue-900/60 to-slate-900/60',   边框: 'border-blue-500',   文字: 'text-blue-300',   badge: '3步 · 人参与',    步骤: [0, 1, 2],    说明: '了解流程 → 确认固定配置 → 输入题目'},
       {名字: '构建侧', 图标: '🏗️', 配色: 'from-emerald-900/60 to-slate-900/60', 边框: 'border-emerald-500', 文字: 'text-emerald-300', badge: '2步 · 0 token',  步骤: [3, 4],       说明: '写一集 YAML → 一条命令展开剧本/prompt/清单'},
-      {名字: '生产侧', 图标: '🎬', 配色: 'from-red-900/60 to-slate-900/60',     边框: 'border-red-500',     文字: 'text-red-300',     badge: '5步 · 流式预览', 步骤: [5, 6, 7, 8, 9], 说明: '配音 → prompt → 首帧 → 整体预览 → 镜头视频'},
-      {名字: '收尾侧', 图标: '🎞️', 配色: 'from-purple-900/60 to-slate-900/60',   边框: 'border-purple-500',  文字: 'text-purple-300',  badge: '2步 · 自动',     步骤: [10, 11],      说明: '剪映工程草稿 → 最终成片'},
+      {名字: '生产侧', 图标: '🎬', 配色: 'from-red-900/60 to-slate-900/60',     边框: 'border-red-500',     文字: 'text-red-300',     badge: '6步 · 流式预览', 步骤: [5, 6, 7, 8, 9, 10], 说明: '配音 → prompt → 首帧 → 占位剪映 → 整体预览 → 镜头视频'},
+      {名字: '收尾侧', 图标: '🎞️', 配色: 'from-purple-900/60 to-slate-900/60',   边框: 'border-purple-500',  文字: 'text-purple-300',  badge: '2步 · 自动',     步骤: [11, 12],     说明: '剪映工程草稿 → 最终成片'},
     ];
     const esc = (t) => String(t || '').replace(/[<>]/g, c => c === '<' ? '＜' : '＞');
     const grid = GROUPS.map(g => {
@@ -500,8 +500,8 @@ function renderFlow() {
   }
   // ===== 步骤 6 结束 =====
 
-  // ===== 步骤 7/8：生成引擎补充 =====
-  if ((s.序号 === 7 || s.序号 === 8) && s.生成引擎) {
+  // ===== 步骤 7/10：生成引擎补充（首帧图片 / 镜头视频）=====
+  if ((s.序号 === 7 || s.序号 === 10) && s.生成引擎) {
     const e = s.生成引擎;
     actionBar = `
       <div class="mt-3 bg-slate-900 border border-slate-700 rounded p-3 text-[11px] space-y-1">
@@ -523,21 +523,23 @@ function renderFlow() {
     ).join('') + `</div>`;
   }
 
-  // ===== 步骤 5/7/8/9 有额外的预览区（配音/首尾帧/整体预览/镜头视频）=====
+  // ===== 步骤 5/7/8/9/10 有额外的预览区（配音/首尾帧/占位剪映/整体预览/镜头视频）=====
   let extraPanels = '';
   if (s.序号 === 5) extraPanels += `<div id="step5-voice-preview" class="mt-3"></div>`;
   if (s.序号 === 7) extraPanels += `<div id="step7-frame-preview" class="mt-3"></div>`;
-  if (s.序号 === 8) extraPanels += `<div id="step8-preview" class="mt-3"></div>`;
-  if (s.序号 === 9) extraPanels += `<div id="step9-video-preview" class="mt-3"></div>`;
+  if (s.序号 === 8) extraPanels += `<div id="step8-jianying-preview" class="mt-3"></div>`;
+  if (s.序号 === 9) extraPanels += `<div id="step9-preview" class="mt-3"></div>`;
+  if (s.序号 === 10) extraPanels += `<div id="step10-video-preview" class="mt-3"></div>`;
 
   document.getElementById('flow-detail').innerHTML = (s.详情 ? escapeHtml(s.详情) : '') + buttonsHtml + extraPanels;
 
-  // 步骤 5/7/8/9 的预览区异步加载
+  // 步骤 5/7/8/9/10 的预览区异步加载
   if (s.序号 === 5) loadAndRenderVoicePreview();
   if (s.序号 === 6) loadAndRenderStep6Prompts();
   if (s.序号 === 7) loadAndRenderFramePreview();
-  if (s.序号 === 8) loadAndRenderPreview();
-  if (s.序号 === 9) loadAndRenderVideoPreview();
+  if (s.序号 === 8) loadAndRenderJianyingPreview();
+  if (s.序号 === 9) loadAndRenderPreview();
+  if (s.序号 === 10) loadAndRenderVideoPreview();
 
   // 产出列表：按路径前缀判断编辑走哪个接口（config/ vs episodes_output/）
   const outputs = s.产出 || [];
@@ -2188,9 +2190,9 @@ async function uploadMedia(folder, kind, input) {
   }
 }
 
-// --- 步骤 8：视频预览（含上传替换）---
+// --- 步骤 10：视频预览（含上传替换）---
 async function loadAndRenderVideoPreview() {
-  const host = document.getElementById('step9-video-preview');
+  const host = document.getElementById('step10-video-preview');
   if (!host) return;
   host.innerHTML = '<span class="text-slate-500 text-xs">加载中...</span>';
   const d = await loadAssets();
@@ -2281,9 +2283,9 @@ async function loadAndRenderVideoPreview() {
   }
 }
 
-// ===== 步骤 8：整体预览（带声音的幻灯片视频内嵌播放器）=====
+// ===== 步骤 9：整体预览（带声音的幻灯片视频内嵌播放器）=====
 async function loadAndRenderPreview() {
-  const host = document.getElementById('step8-preview');
+  const host = document.getElementById('step9-preview');
   if (!host) return;
   // 拼预览视频 URL
   const ep = currentEp;
@@ -2314,7 +2316,7 @@ async function loadAndRenderPreview() {
 
 // ===== 🚀 一键流水线 =====
 async function runPipeline() {
-  if (!confirm(`确定对 "${currentEp}" 启动一键流水线？\n\n会自动跑 0→11 步骤，遇到需要 Trae LLM/MCP 的步骤会停住让你接手。`)) return;
+  if (!confirm(`确定对 "${currentEp}" 启动一键流水线？\n\n会自动跑 0→12 步骤，遇到需要 Trae LLM/MCP 的步骤会停住让你接手。`)) return;
 
   flashMsg('🚀 启动流水线，后台跑 pipeline/episode_runner.py ...', 3000);
 
@@ -2369,8 +2371,8 @@ async function pollPipelineProgress() {
       return;
     }
 
-    if (cur === 11 && status === '完成') {
-      flashMsg('🎉 全部 12 步完成！剪映里导入草稿就能看成片。', 8000);
+    if (cur === 12 && status === '完成') {
+      flashMsg('🎉 全部 13 步完成！剪映里导入草稿就能看成片。', 8000);
       reloadAll();
       return;
     }
@@ -2432,7 +2434,7 @@ async function checkAndNotifyLLMTask() {
 setInterval(checkAndNotifyLLMTask, 10000);  // 每 10 秒检查一次 runner 有没有停住
 
 async function generatePreview() {
-  const btn = document.querySelector('#step8-preview button');
+  const btn = document.querySelector('#step9-preview button');
   if (btn) { btn.disabled = true; btn.textContent = '⏳ ffmpeg 处理中...'; }
   flashMsg('🎥 正在用 ffmpeg 拼接整体预览视频...');
   try {
@@ -2442,8 +2444,131 @@ async function generatePreview() {
       flashMsg('❌ ' + (r.error || '生成失败'), 5000);
     } else {
       flashMsg(`✅ 整体预览已生成：${r.文件} · ${r.时长} · ${r.镜头数} 镜头`, 4000);
-      reloadAll();  // 刷新后 flowJump 回到步骤 8
+      reloadAll();  // 刷新后 flowJump 回到步骤 9
+      setTimeout(() => flowJump(9), 800);
+    }
+  } catch (e) {
+    flashMsg('❌ 请求失败：' + e.message, 5000);
+  }
+}
+
+// ===== 步骤 8：占位预览版剪映工程 =====
+
+// 读取占位版剪映工程状态（草稿文件 + 每镜停留时长）
+async function loadJianyingPreviewInfo() {
+  const ep = currentEp;
+  try {
+    const res = await fetch(`/files/${encodeURIComponent(ep)}/剪映草稿/draft_info_占位预览版.json?t=${Date.now()}`);
+    if (!res.ok) return null;
+    return await res.json();
+  } catch { return null; }
+}
+
+async function loadAndRenderJianyingPreview() {
+  const host = document.getElementById('step8-jianying-preview');
+  if (!host) return;
+
+  const draft = await loadJianyingPreviewInfo();
+  if (!draft) {
+    host.innerHTML = `
+      <div class="rounded-lg border border-slate-700 bg-slate-800/40 p-3">
+        <div class="text-xs text-slate-400">
+          还没生成占位版剪映工程。点上面的「🎞️ 生成占位剪映工程」——
+          用每个镜头的首帧做静帧占位，停留时长 = 配音真实时长，
+          可以提前在剪映里过一遍整条片子的时间轴。
+        </div>
+      </div>`;
+    return;
+  }
+
+  // 从草稿 JSON 里抽出每段视频的起止时间和素材名
+  const tracks = draft['tracks'] || [];
+  const vids = draft['materials'] && draft['materials']['videos'] || [];
+  const byId = {};
+  vids.forEach(v => { byId[v['id']] = v; });
+
+  let rows = '';
+  (tracks.find(t => t['type'] === 'video') || {segments: []}).segments.forEach((seg, i) => {
+    const tr = seg['target_timerange'];
+    const start = (tr['start'] / 1e6).toFixed(2);
+    const end = ((tr['start'] + tr['duration']) / 1e6).toFixed(2);
+    const mat = byId[seg['material_id']] || {};
+    const name = (mat['path'] || '').split('/').pop() || '';
+    const dur = (tr['duration'] / 1e6).toFixed(2);
+    rows += `<tr class="border-b border-slate-800">
+      <td class="px-2 py-1 text-slate-300">镜头${i + 1}</td>
+      <td class="px-2 py-1 text-slate-400">${start}s → ${end}s</td>
+      <td class="px-2 py-1 text-emerald-300">${dur}s</td>
+      <td class="px-2 py-1 text-slate-500 text-xs">${escapeHtml(name)}</td>
+    </tr>`;
+  });
+
+  const total = ((draft['duration'] || 0) / 1e6).toFixed(2);
+
+  host.innerHTML = `
+    <div class="rounded-lg border border-emerald-700/60 bg-emerald-900/20 p-3">
+      <div class="flex items-center justify-between mb-2">
+        <div class="text-sm font-semibold text-emerald-300">🎞️ 占位预览版剪映工程</div>
+        <div class="text-xs text-slate-400">总时长 ${total}s</div>
+      </div>
+      <div class="text-xs text-slate-400 mb-2">
+        视频轨用的是每镜首帧的静帧占位，停留时长严格等于该镜头的配音真实时长——
+        音频不压缩，句子不会被裁断。和最终版在同一个文件夹里，文件名不同、互不覆盖。
+      </div>
+      <table class="w-full text-xs">
+        <thead class="text-slate-500 text-left">
+          <tr class="border-b border-slate-700">
+            <th class="px-2 py-1">镜头</th><th class="px-2 py-1">时间轴</th>
+            <th class="px-2 py-1">停留</th><th class="px-2 py-1">素材</th>
+          </tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>
+      <div class="flex gap-2 mt-3">
+        <button onclick="installDraft('preview')"
+          class="px-3 py-1.5 rounded bg-emerald-700 hover:bg-emerald-600 text-xs text-white">
+          📥 装进剪映草稿列表
+        </button>
+      </div>
+      <div class="text-xs text-slate-500 mt-2">
+        装之前请先 Cmd+Q 退出剪映，否则剪映退出时会把草稿列表写回旧内容。
+      </div>
+    </div>`;
+}
+
+async function generateJianyingPreview() {
+  const btn = document.querySelector('#step8-jianying-preview button');
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ 生成中...'; }
+  flashMsg('🎞️ 正在生成占位版剪映工程（首帧静帧占位）...');
+  try {
+    const res = await fetch(`/api/${currentEp}/generate/jianying-preview`, {method: 'POST'});
+    const r = await res.json();
+    if (!res.ok || r.error) {
+      flashMsg('❌ ' + (r.error || '生成失败'), 6000);
+    } else {
+      const info = r['结果'] || {};
+      flashMsg(`✅ 占位版剪映工程已生成：${info['占位镜数']}/${info['总镜数']} 段静帧 · 总时长 ${info['总时长秒']}s`, 5000);
+      reloadAll();
       setTimeout(() => flowJump(8), 800);
+    }
+  } catch (e) {
+    flashMsg('❌ 请求失败：' + e.message, 5000);
+  }
+}
+
+async function installDraft(variant) {
+  flashMsg('📥 正在装进剪映草稿列表...');
+  try {
+    const res = await fetch(`/api/${currentEp}/install-draft`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({variant: variant})
+    });
+    const r = await res.json();
+    if (!res.ok || r.error) {
+      flashMsg('❌ ' + (r.error || r['消息'] || '安装失败'), 6000);
+    } else {
+      flashMsg('✅ ' + (r['消息'] || '已装进剪映'), 5000);
     }
   } catch (e) {
     flashMsg('❌ 请求失败：' + e.message, 5000);

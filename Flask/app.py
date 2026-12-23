@@ -840,7 +840,7 @@ def api_pipeline(ep):
     def side_of(seq):
         if seq <= 2: return "输入侧", "blue"
         if seq <= 4: return "构建侧", "emerald"
-        if seq <= 9: return "生产侧", "red"
+        if seq <= 10: return "生产侧", "red"
         return "收尾侧", "purple"
 
     def mk_btn(text, color, action, kind="primary", hint=""):
@@ -868,7 +868,7 @@ def api_pipeline(ep):
         # 步骤 2：输入题目 → 一键流水线
         elif seq == 2:
             B.append(mk_btn("📝 写一集 YAML", "emerald", "flowJump(3)"))
-            B.append(mk_btn("🚀 一键流水线（0→11）", "violet", "runPipeline()", "secondary"))
+            B.append(mk_btn("🚀 一键流水线（0→12）", "violet", "runPipeline()", "secondary"))
 
         # 步骤 3：写一集配置
         elif seq == 3:
@@ -898,41 +898,51 @@ def api_pipeline(ep):
         elif seq == 7:
             B.append(mk_btn("🔄 刷新磁盘状态（图片会自动出现）", "red", "reloadAll()"))
             if status == "完成":
-                B.append(mk_btn("🎥 去生成整体预览", "red", "flowJump(8)", "secondary"))
+                B.append(mk_btn("🎞️ 去生成占位剪映工程", "red", "flowJump(8)", "secondary"))
 
-        # 步骤 8：整体预览（首帧图片 + 配音时长 → 幻灯片视频）
+        # 步骤 8：占位预览版剪映工程（首帧静帧占位 + 配音时长对齐）
         elif seq == 8:
+            if status == "完成":
+                B.append(mk_btn("🎞️ 🔁 重新生成占位剪映工程", "red", "generateJianyingPreview()", "secondary"))
+            else:
+                B.append(mk_btn("🎞️ 生成占位剪映工程", "red", "generateJianyingPreview()"))
+            B.append(mk_btn("🔄 刷新磁盘状态", "slate", "reloadAll()", "secondary"))
+            if status == "完成":
+                B.append(mk_btn("🎥 去生成整体预览", "red", "flowJump(9)", "secondary"))
+
+        # 步骤 9：整体预览（首帧图片 + 配音时长 → 幻灯片视频）
+        elif seq == 9:
             if status == "完成":
                 B.append(mk_btn("🎥 🔁 重新生成整体预览", "red", "generatePreview()", "secondary"))
             else:
                 B.append(mk_btn("🎥 生成整体预览", "red", "generatePreview()"))
             B.append(mk_btn("🔄 刷新磁盘状态", "slate", "reloadAll()", "secondary"))
             if status == "完成":
-                B.append(mk_btn("🎬 去生成镜头视频", "red", "flowJump(9)", "secondary"))
+                B.append(mk_btn("🎬 去生成镜头视频", "red", "flowJump(10)", "secondary"))
 
-        # 步骤 9：镜头视频（MCP GenerateVideo → Agent 在 Trae 里手动调）
-        elif seq == 9:
+        # 步骤 10：镜头视频（MCP GenerateVideo → Agent 在 Trae 里手动调）
+        elif seq == 10:
             B.append(mk_btn("🔄 刷新磁盘状态（视频会自动出现）", "red", "reloadAll()"))
             if status == "完成":
-                B.append(mk_btn("🎞️ 去生成剪映工程", "purple", "flowJump(10)", "secondary"))
+                B.append(mk_btn("🎞️ 去生成剪映工程", "purple", "flowJump(11)", "secondary"))
 
-        # 步骤 10：剪映工程
-        elif seq == 10:
-            if status == "完成":
-                B.append(mk_btn("✅ 去导出成片", "purple", "flowJump(11)"))
-            else:
-                B.append(mk_btn("🎞️ 生成剪映工程草稿", "purple", "flowJump(10)"))
-
-        # 步骤 11：成片（剪映里手动微调+导出）
+        # 步骤 11：剪映工程（最终版）
         elif seq == 11:
+            if status == "完成":
+                B.append(mk_btn("✅ 去导出成片", "purple", "flowJump(12)"))
+            else:
+                B.append(mk_btn("🎞️ 生成剪映工程草稿", "purple", "flowJump(11)"))
+
+        # 步骤 12：成片（剪映里手动微调+导出）
+        elif seq == 12:
             if status == "完成":
                 B.append(mk_btn("✅ 成片已生成 🎉", "purple", "", "secondary"))
             else:
                 # 成片是剪映里手动导出的，这里给一个空动作按钮 + 详情区有命令说明
                 B.append(mk_btn("✅ 剪映里微调 → 导出成片", "purple", "alert('成片导出需要在剪映里手动完成，\\n命令：cd 剪映草稿 && bash 合成.sh')"))
 
-        # 步骤 7/8/9 自己有刷新按钮了，跳过底部通用刷新
-        if seq not in (7, 8, 9):
+        # 步骤 7/8/9/10 自己有刷新按钮了，跳过底部通用刷新
+        if seq not in (7, 8, 9, 10):
             B.append(mk_btn("🔄 刷新磁盘状态", "slate", "reloadAll()", "secondary"))
         return B
 
@@ -940,12 +950,12 @@ def api_pipeline(ep):
         {
             "序号": 0, "图标": "🗺️", "标题": "主线流程描述",
             "副标题": "从一句话到一条成片，整条流水线",
-            "说明": "整条主线一共 12 步，你只需要参与第 2 步（输入题目）、"
+            "说明": "整条主线一共 13 步，你只需要参与第 2 步（输入题目）、"
                     "第 3 步（写一集配置），其余每一步都是脚本自动跑的。\n\n"
                     "【输入侧】0 了解流程 → 1 确认全局固定配置 → 2 输入题目\n"
                     "【构建侧】3 写一集配置 → 4 harness 规则层自动执行（建镜头文件夹 + 每镜 4 个 prompt）\n"
-                    "【生产侧】5 配音 → 6 组装首尾帧 prompt → 7 首帧图片 → 8 整体预览 → 9 镜头视频\n"
-                    "【收尾侧】10 剪映工程 → 11 成片\n\n"
+                    "【生产侧】5 配音 → 6 组装首尾帧 prompt → 7 首帧图片 → 8 占位预览版剪映工程 → 9 整体预览 → 10 镜头视频\n"
+                    "【收尾侧】11 剪映工程（最终版）→ 12 成片\n\n"
                     "每一步的状态都是读磁盘上的实际产物算出来的——文件真在就是已完成。",
             "产出": ["剧本/、分镜头脚本.md、镜头N/、整体预览/、剪映草稿/、成片/"],
             "状态": "完成" if n_shots else "待执行",
@@ -1196,7 +1206,24 @@ def api_pipeline(ep):
             "可点击": True,
         },
         {
-            "序号": 8, "图标": "🎥", "标题": "整体预览",
+            "序号": 8, "图标": "🎞️", "标题": "占位预览版剪映工程",
+            "副标题": "首帧静帧占位 + 配音真实时长",
+            "说明": "不用等镜头视频生成完，先用每个镜头的 首帧.jpg 做一段静帧占位视频，停留时长 = 该镜头的配音真实时长，生成一个剪映工程。"
+                    "这样能提前在剪映里把整条片子过一遍：镜头顺序、时长分配、字幕位置、配音节奏，有问题当场改，不用等所有视频跑完才发现要返工。"
+                    "时长严格按配音真实时长来，不做任何压缩——压缩会把配音尾巴裁掉，观众听到的句子是断的。"
+                    "这一版和最终版在同一个文件夹里，文件名不同、互不覆盖：占位版是 draft_info_占位预览版.json，最终版是 draft_info.json。",
+            "产出": ["剪映草稿/draft_info_占位预览版.json",
+                     "剪映草稿/draft_meta_info_占位预览版.json",
+                     "剪映草稿/draft_cover_占位预览版.jpg",
+                     "剪映草稿/占位预览版说明.md"],
+            "详情": (f"占位版剪映工程已生成 · {n_shots} 段静帧占位"
+                     if has("剪映草稿/draft_info_占位预览版.json")
+                     else f"需要 {n_shots} 个镜头都有首帧才能生成占位版"),
+            "状态": "完成" if has("剪映草稿/draft_info_占位预览版.json") else "待执行",
+            "可点击": True,
+        },
+        {
+            "序号": 9, "图标": "🎥", "标题": "整体预览",
             "副标题": "首帧图片 + 配音时长 → ffmpeg 幻灯片",
             "说明": "把每个镜头文件夹里的 首帧.jpg 拿出来，按 剧本/配音时长.json 里对应镜头的真实配音时长停留，"
                     "ffmpeg 拼成幻灯片式的预览视频；同时把每个镜头的 配音.wav 按顺序接成一条音轨合进去——"
@@ -1210,7 +1237,7 @@ def api_pipeline(ep):
             "可点击": True,
         },
         {
-            "序号": 9, "图标": "🎬", "标题": "生成镜头视频",
+            "序号": 10, "图标": "🎬", "标题": "生成镜头视频",
             "副标题": "Trae 内置 GenerateVideo",
             "说明": "对每个镜头调 GenerateVideo，串行，一个一个来。\n"
                     "只传首帧，让视频模型从首帧起动；prompt 直接读 视频提示词.txt 全文（已去台词/方言）。\n"
@@ -1226,18 +1253,18 @@ def api_pipeline(ep):
             "可点击": True,
         },
         {
-            "序号": 10, "图标": "🎞️", "标题": "生成剪映工程",
+            "序号": 11, "图标": "🎞️", "标题": "生成剪映工程",
             "副标题": "jianying_generator.py",
             "说明": "生成剪映 12 原生草稿：视频轨 + 音频轨 + 2 条字幕轨（对白 + 片尾卡）。\n"
                     "字幕带「鲸鱼：」「月亮：」这样的角色名前缀，颜色取该角色的应援色。\n"
-                    "运行 python3 pipeline/jianying_generator.py 后，剪映草稿会自动装进草稿列表。\n"
+                    "这一版用的是真实镜头视频，和占位预览版在同一个文件夹里，文件名不同、互不覆盖。\n"
                     "另外附一个 ffmpeg 兜底合成脚本（剪映没装好时用）。",
             "产出": ["剪映草稿/draft_info.json", "剪映草稿/draft_meta_info.json",
                      "剪映草稿/draft_cover.jpg", "剪映草稿/合成.sh", "剪映草稿/导入说明.md"],
             "状态": "完成" if has("剪映草稿/draft_info.json") else "待执行",
         },
         {
-            "序号": 11, "图标": "✅", "标题": "成片",
+            "序号": 12, "图标": "✅", "标题": "成片",
             "副标题": "成片/{ep}-最终成片.mp4",
             "说明": "把草稿导进剪映微调，或直接跑兜底脚本一键合成。",
             "产出": [f"成片/{ep}-最终成片.mp4"],
@@ -1499,6 +1526,81 @@ def api_config_episode():
         "作用": "这一集的全部内容：台词、镜头顺序、动作、挂接。一集 = 一个 YAML。",
         "数据": _yaml.safe_load(p.read_text(encoding="utf-8")),
     })
+
+# ========== 剪映工程（占位预览版 / 最终版）============
+
+@app.route("/api/<ep>/generate/jianying-preview", methods=["POST"])
+def api_gen_jianying_preview(ep):
+    """
+    生成「占位预览版」剪映工程：视频轨用首帧静帧占位，
+    每段停留时长 = 该镜头的配音真实时长。
+    产物和最终版在同一个文件夹里，文件名不同、互不覆盖。
+    """
+    ep_root = get_episode_root(ep)
+    if not ep_root.exists():
+        return jsonify({"error": "集不存在"}), 404
+
+    lines_file = ep_root / "剧本" / "台词本.txt"
+    if not lines_file.exists():
+        return jsonify({"error": "剧本/台词本.txt 不存在 —— 先跑步骤 3~4 生成剧本"}), 400
+
+    shot_dirs = list_shot_dirs(ep_root)
+    if not shot_dirs:
+        return jsonify({"error": "没有镜头文件夹"}), 400
+
+    missing = [d.name for d in shot_dirs if not (d / "首帧.jpg").exists()]
+    if missing:
+        return jsonify({
+            "error": f"这些镜头还没有 首帧.jpg，无法生成占位版：{', '.join(missing)}",
+            "缺失镜头": missing,
+        }), 400
+
+    try:
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        from pipeline.jianying_generator import build_jianying_preview_draft
+        result = build_jianying_preview_draft(str(ep_root))
+    except Exception as e:
+        return jsonify({"error": f"生成占位版剪映工程失败：{e}"}), 500
+
+    return jsonify({"ok": True, "结果": result})
+
+
+@app.route("/api/<ep>/install-draft", methods=["POST"])
+def api_install_draft(ep):
+    """
+    把剪映工程装进剪映的草稿列表。
+
+    variant: final（默认，最终版）/ preview（占位预览版）
+    剪映 Mac 没有导入 JSON 的入口，必须复制到剪映自己的草稿目录
+    并登记 root_meta_info.json，剪映启动时才会把它列出来。
+    """
+    ep_root = get_episode_root(ep)
+    if not ep_root.exists():
+        return jsonify({"error": "集不存在"}), 404
+
+    data = request.get_json(silent=True) or {}
+    variant = data.get("variant") or "final"
+    force = bool(data.get("force"))
+
+    draft_dir = ep_root / "剪映草稿"
+    if not draft_dir.exists():
+        return jsonify({"error": "还没有剪映草稿 —— 先在步骤 8 或步骤 11 生成"}), 400
+
+    name = f"打标室的日常·{ep_root.name}"
+    if variant == "preview":
+        name += "·占位预览版"
+
+    try:
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        from pipeline.jianying_generator import install_draft
+        ok, msg = install_draft(str(draft_dir), name, variant=variant, force=force)
+    except Exception as e:
+        return jsonify({"error": f"装进剪映失败：{e}"}), 500
+
+    return jsonify({"ok": ok, "消息": msg}), (200 if ok else 400)
+
 
 # ========== 整体预览 ==========
 

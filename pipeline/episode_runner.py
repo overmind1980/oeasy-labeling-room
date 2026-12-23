@@ -57,12 +57,14 @@ STEPS = [
     {"序号": 6, "图标": "📝", "标题": "组装首尾帧prompt", "侧": "生产侧",
      "run": "run_build"},   # 和步骤4是同一个 build，跑完就到
     {"序号": 7, "图标": "🖼️", "标题": "生成首帧图片", "侧": "生产侧", "需LLM": True},
-    {"序号": 8, "图标": "🎥", "标题": "整体预览",     "侧": "生产侧",
+    {"序号": 8, "图标": "🎞️", "标题": "占位预览版剪映工程", "侧": "生产侧",
+     "run": "run_jianying_preview"},
+    {"序号": 9, "图标": "🎥", "标题": "整体预览",     "侧": "生产侧",
      "run": "run_preview"},
-    {"序号": 9, "图标": "🎬", "标题": "生成镜头视频", "侧": "生产侧", "需LLM": True},
-    {"序号": 10, "图标": "🎞️", "标题": "生成剪映工程", "侧": "收尾侧",
+    {"序号": 10, "图标": "🎬", "标题": "生成镜头视频", "侧": "生产侧", "需LLM": True},
+    {"序号": 11, "图标": "🎞️", "标题": "生成剪映工程", "侧": "收尾侧",
      "run": "run_jianying"},
-    {"序号": 11, "图标": "✅", "标题": "成片",         "侧": "收尾侧"},
+    {"序号": 12, "图标": "✅", "标题": "成片",         "侧": "收尾侧"},
 ]
 
 
@@ -185,8 +187,18 @@ def run_preview(topic: str) -> tuple[bool, str]:
     return False, data.get("error", str(data)[:300])
 
 
+def run_jianying_preview(topic: str) -> tuple[bool, str]:
+    """步骤 8：占位预览版剪映工程（首帧静帧占位 + 配音真实时长对齐）"""
+    cmd = [sys.executable, str(ROOT / "pipeline" / "jianying_generator.py"),
+           "--episode", str(EPISODES_ROOT / topic), "--preview"]
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    if p.returncode != 0:
+        return False, (p.stderr or p.stdout)[-500:]
+    return True, "剪映草稿/draft_info_占位预览版.json 已生成"
+
+
 def run_jianying(topic: str) -> tuple[bool, str]:
-    """步骤 10：剪映草稿"""
+    """步骤 11：剪映草稿（最终版）"""
     cmd = [sys.executable, str(ROOT / "pipeline" / "jianying_generator.py"),
            "--episode", str(EPISODES_ROOT / topic)]
     p = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
@@ -256,7 +268,7 @@ def llm_task_for(topic: str, seq: int, step_def: dict) -> dict:
             "5. 擦水印完 → 调本脚本 `--step-done 7` 继续"
         )
 
-    elif seq == 9:
+    elif seq == 10:
         shots = []
         for sd in sorted(ep_dir.iterdir()):
             if not sd.is_dir() or not sd.name[:3].isdigit():
@@ -282,7 +294,7 @@ def llm_task_for(topic: str, seq: int, step_def: dict) -> dict:
             "3. 画面必须从 <图片1> 的姿态构图开始，连续运动到 <图片2> 的姿态构图结束\n"
             "4. 每条生成完跑 python3 pipeline/image_postprocess.py --video {输出} "
             "（一步擦右下角「AI生成」印记 + 去音轨）\n"
-            "5. 全部完成 → 调本脚本 `--step-done 9`"
+            "5. 全部完成 → 调本脚本 `--step-done 10`"
         )
 
     return task
@@ -357,11 +369,12 @@ def run(topic: str, *, resume: bool = False, step_done: int | None = None) -> in
             func = {"run_build": run_build,
                     "run_voice": run_voice,
                     "run_preview": run_preview,
+                    "run_jianying_preview": run_jianying_preview,
                     "run_jianying": run_jianying}[step_def["run"]]
             ok, msg = func(topic)
 
-        # ---- 步骤 11 成片：剪映装好就算 ----
-        elif seq == 11:
+        # ---- 步骤 12 成片：剪映装好就算 ----
+        elif seq == 12:
             jianying_dir = EPISODES_ROOT / topic / "剪映草稿"
             ok = jianying_dir.exists()
             msg = "剪映草稿已生成，在剪映 12 里导入" if ok else "等剪映工程生成"

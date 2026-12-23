@@ -38,23 +38,8 @@ sys.path.insert(0, str(ROOT))
 from pipeline.roles import support_color, subtitle_style  # noqa: E402
 
 
-def load_shots(ep: Path, lines_text: str, durations: dict) -> list:
-    """
-    读这一集的全部镜头，返回剪映要用的镜头列表。
-
-    镜头顺序和文件夹名从 config/剧集/{题目}.yaml 读，
-    台词和角色从 剧本/台词本.txt 读，
-    时长优先用 剧本/配音时长.json 的真实配音时长。
-    """
-    import yaml
-
-    topic = ep.name
-    ep_cfg_path = ROOT / "config" / "剧集" / f"{topic}.yaml"
-    if not ep_cfg_path.exists():
-        raise SystemExit(f"❌ 找不到单集配置：{ep_cfg_path}")
-    ep_cfg = yaml.safe_load(ep_cfg_path.read_text(encoding="utf-8")) or {}
-
-    # 台词本 → {镜头N: (角色, 台词)}
+def parse_lines_map(lines_text: str) -> dict:
+    """台词本 → {镜头N: (角色, 台词)}。占位版和最终版共用。"""
     lines_map = {}
     for raw in lines_text.splitlines():
         line = raw.strip()
@@ -64,6 +49,31 @@ def load_shots(ep: Path, lines_text: str, durations: dict) -> list:
         if m:
             role = m.group(2).strip()
             lines_map[m.group(1)] = ("" if role == "无" else role, m.group(3).strip())
+    return lines_map
+
+
+def load_shots(ep: Path, lines_text: str, durations: dict,
+               strict_audio: bool = False) -> list:
+    """
+    读这一集的全部镜头，返回剪映要用的镜头列表。
+
+    镜头顺序和文件夹名从 config/剧集/{题目}.yaml 读，
+    台词和角色从 剧本/台词本.txt 读，
+    时长优先用 剧本/配音时长.json 的真实配音时长。
+
+    strict_audio=True（占位预览版用）：
+        台词镜头的时长 = 配音真实时长，一秒不多一秒不少，
+        不做目标时长压缩、不加收尾留白 —— 保证「首帧停留」和「人说话」严格一一对上。
+    """
+    import yaml
+
+    topic = ep.name
+    ep_cfg_path = ROOT / "config" / "剧集" / f"{topic}.yaml"
+    if not ep_cfg_path.exists():
+        raise SystemExit(f"❌ 找不到单集配置：{ep_cfg_path}")
+    ep_cfg = yaml.safe_load(ep_cfg_path.read_text(encoding="utf-8")) or {}
+
+    lines_map = parse_lines_map(lines_text)
 
     default_dur = float(ep_cfg.get("基本信息", {}).get("目标时长", 26)) / 7
 
@@ -94,9 +104,21 @@ def load_shots(ep: Path, lines_text: str, durations: dict) -> list:
     #   · 如果台词本身已经超过目标时长，按比例压缩并给出警告
     target = float(ep_cfg.get("基本信息", {}).get("目标时长", 26))
     PAD = 0.1
+    MIN_BREATH = float(ep_cfg.get("基本信息", {}).get("呼吸时长", 2.5))
 
     spoken = [x for x in raw if x["text"]]
     silent = [x for x in raw if not x["text"]]
+
+    if strict_audio:
+        # ---- 占位预览版：台词时长 = 配音真实时长，严格对齐 ----
+        # 目标只是「首帧停留多久」和「人说话多久」一一对上，
+        # 不做目标时长压缩 —— 压缩了就会裁掉配音尾巴，句子断掉。
+        for x in spoken:
+            x["duration"] = round(x["duration"], 2)
+        for x in silent:
+            # 没台词的镜头（开场/收尾大全景）给呼吸时长，画面不至于一闪而过
+            x["duration"] = MIN_BREATH
+        return raw
 
     for x in spoken:
         x["duration"] = round(x["duration"] + PAD, 2)
@@ -128,7 +150,6 @@ def load_shots(ep: Path, lines_text: str, durations: dict) -> list:
     #    台词镜头压到比配音短 = 最后一句被切掉，观众听到的句子是断的——
     #    这比开场短一秒严重得多。
     #    所以：不够就【加长成片】，成片可以略超目标时长。
-    MIN_BREATH = float(ep_cfg.get("基本信息", {}).get("呼吸时长", 2.5))
 
     if silent:
         for x in silent:
@@ -462,7 +483,8 @@ def _text_segment(mid: str, mat_id: str, start_us: int, dur_us: int,
 
 
 def build_native_draft(ep: Path, shots: list, text_segments: list,
-                       endcard_segments: list, total_ms: int) -> dict:
+                       endcard_segments: list, total_ms: int,
+                       video_resolver=None) -> dict:
     """
     把镜头/字幕组装成剪映 12 能直接打开的 draft_info.json。
 
@@ -470,12 +492,20 @@ def build_native_draft(ep: Path, shots: list, text_segments: list,
     · 音频素材路径 = 绝对路径（配音.wav）
     · 字幕：颜色/描边/位置来自「应援色.yaml + 角色字幕段」；
       「请看下集」走独立 text 轨道
+
+    video_resolver：可选。给定镜头文件夹，返回 (视频绝对路径, 素材显示名, 是否有音轨)。
+        默认用「镜头视频.mp4」；占位预览版改成「首帧静帧占位 MP4」。
     """
     mats = {k: [] for k in MATERIAL_KEYS}
     video_segments, audio_segments = [], []
     text_mats, text_segs = [], []
     endcard_mats, endcard_segs = [], []
     missing_videos = []
+
+    def _default_resolver(folder_name: str):
+        return (ep / folder_name / "镜头视频.mp4", "镜头视频.mp4", True)
+
+    resolve = video_resolver or _default_resolver
 
     for shot in shots:
         # 时间单位一律是微秒：start_ms 是毫秒 → ×1000；duration 是秒 → ×1_000_000
@@ -484,14 +514,16 @@ def build_native_draft(ep: Path, shots: list, text_segments: list,
         folder = ep / shot["folder"]
 
         # ---- 视频 ----
-        vpath = folder / "镜头视频.mp4"
-        w, h, vdur = _ffprobe(vpath)
+        vpath, vname, has_audio = resolve(shot["folder"])
+        w, h, vdur = _ffprobe(Path(vpath))
         if vdur is None:
             missing_videos.append(shot["folder"])
             vdur = shot["duration"]
         vid = _uid()
-        mats["videos"].append(_video_material(vid, str(vpath), "镜头视频.mp4",
-                                              w or 1920, h or 1080, int(vdur * 1e6)))
+        mat = _video_material(vid, str(vpath), vname,
+                              w or 1920, h or 1080, int(vdur * 1e6))
+        mat["has_audio"] = has_audio
+        mats["videos"].append(mat)
         # 每个视频片段要带一组成对引用：speed / canvas_color / sound_channel / vocal_*
         sp_id, cv_id, sc_id, vs_id, vb_id = (_uid(), _uid(), _uid(), _uid(), _uid())
         mats["speeds"].append({"id": sp_id, "type": "speed", "mode": 0, "speed": 1,
@@ -616,78 +648,19 @@ def build_native_draft(ep: Path, shots: list, text_segments: list,
     return draft, missing_videos
 
 
-def build_jianying_draft(episode_dir: str):
-    ep = Path(episode_dir).resolve()          # 素材路径必须是绝对路径，剪映不认相对路径
-    draft_dir = ep / "剪映草稿"
-    sub_spec = load_subtitle_spec()
-    draft_dir.mkdir(parents=True, exist_ok=True)
+def compose_timeline(shots: list, sub_spec: dict, ep_cfg: dict) -> tuple:
+    """
+    把镜头列表铺成时间轴：算出每个镜头的起点、字幕片段、片尾卡片段。
 
-    # 集配置（片尾字幕等）
-    import yaml
-    ep_cfg_path = ROOT / "config" / "剧集" / f"{ep.name}.yaml"
-    ep_cfg = {}
-    if ep_cfg_path.exists():
-        ep_cfg = yaml.safe_load(ep_cfg_path.read_text(encoding="utf-8")) or {}
-
-    # 读台词本（拿字幕内容 + 角色）
-    lines_text = (ep / "剧本" / "台词本.txt").read_text(encoding="utf-8")
-
-    # 读配音时长清单（拿真实时长）
-    durations = {}
-    dur_json = ep / "剧本" / "配音时长.json"
-    if dur_json.exists():
-        for row in json.loads(dur_json.read_text(encoding="utf-8")):
-            if row.get("duration"):
-                durations[row["shot"]] = float(row["duration"])
-
-    # 镜头顺序从 config/剧集/{题目}.yaml 读，台词从台词本读
-    shots = load_shots(ep, lines_text, durations)
-
-    # 片段时长不能超过素材本身（剪映会拒收「目标时长 > 源时长」的片段）
-    for shot in shots:
-        folder = ep / shot["folder"]
-        caps = [shot["duration"]]
-        _, _, vdur = _ffprobe(folder / "镜头视频.mp4")
-        if vdur:
-            caps.append(vdur)
-        adur = _ffprobe_dur(folder / "配音.wav")
-        if adur:
-            caps.append(adur)
-        capped = round(min(caps), 2)
-        if capped < shot["duration"]:
-            print(f"  · {shot['id']} 时长 {shot['duration']}s → 收窄到素材实际时长 {capped}s")
-            shot["duration"] = capped
-
-    # ========== 计算时间戳（毫秒）==========
+    返回 (text_segments, endcard_segments, total_duration_ms)。
+    最终版和占位预览版共用这一段，保证两版时间轴结构完全一致。
+    """
     current_ms = 0
-    video_segments = []
-    audio_segments = []
     text_segments = []
 
     for shot in shots:
         dur_ms = int(shot["duration"] * 1000)
         shot["start_ms"] = current_ms
-
-        # 视频片段（镜头视频.mp4）
-        video_segments.append({
-            "material_id": f"video_{shot['id']}",
-            "source_path": f"../{shot['folder']}/镜头视频.mp4",
-            "target_timerange": {
-                "start": current_ms,
-                "duration": dur_ms
-            },
-            "extra_material_refs": []
-        })
-
-        # 音频片段（配音.wav）
-        audio_segments.append({
-            "material_id": f"audio_{shot['id']}",
-            "source_path": f"../{shot['folder']}/配音.wav",
-            "target_timerange": {
-                "start": current_ms,
-                "duration": dur_ms
-            }
-        })
 
         # 字幕片段（只有有台词的才加）
         # 颜色 = 该角色的应援色；字体 = 该角色的字幕样式；内容带「名字：」前缀
@@ -753,7 +726,54 @@ def build_jianying_draft(episode_dir: str):
                 }
             })
 
-    total_duration_ms = current_ms
+    return text_segments, endcard_segments, current_ms
+
+
+def build_jianying_draft(episode_dir: str):
+    ep = Path(episode_dir).resolve()          # 素材路径必须是绝对路径，剪映不认相对路径
+    draft_dir = ep / "剪映草稿"
+    sub_spec = load_subtitle_spec()
+    draft_dir.mkdir(parents=True, exist_ok=True)
+
+    # 集配置（片尾字幕等）
+    import yaml
+    ep_cfg_path = ROOT / "config" / "剧集" / f"{ep.name}.yaml"
+    ep_cfg = {}
+    if ep_cfg_path.exists():
+        ep_cfg = yaml.safe_load(ep_cfg_path.read_text(encoding="utf-8")) or {}
+
+    # 读台词本（拿字幕内容 + 角色）
+    lines_text = (ep / "剧本" / "台词本.txt").read_text(encoding="utf-8")
+
+    # 读配音时长清单（拿真实时长）
+    durations = {}
+    dur_json = ep / "剧本" / "配音时长.json"
+    if dur_json.exists():
+        for row in json.loads(dur_json.read_text(encoding="utf-8")):
+            if row.get("duration"):
+                durations[row["shot"]] = float(row["duration"])
+
+    # 镜头顺序从 config/剧集/{题目}.yaml 读，台词从台词本读
+    shots = load_shots(ep, lines_text, durations)
+
+    # 片段时长不能超过素材本身（剪映会拒收「目标时长 > 源时长」的片段）
+    for shot in shots:
+        folder = ep / shot["folder"]
+        caps = [shot["duration"]]
+        _, _, vdur = _ffprobe(folder / "镜头视频.mp4")
+        if vdur:
+            caps.append(vdur)
+        adur = _ffprobe_dur(folder / "配音.wav")
+        if adur:
+            caps.append(adur)
+        capped = round(min(caps), 2)
+        if capped < shot["duration"]:
+            print(f"  · {shot['id']} 时长 {shot['duration']}s → 收窄到素材实际时长 {capped}s")
+            shot["duration"] = capped
+
+    # ========== 计算时间戳 + 字幕轨 + 片尾卡轨 ==========
+    text_segments, endcard_segments, total_duration_ms = compose_timeline(
+        shots, sub_spec, ep_cfg)
 
     # ========== 组装并写出剪映 12 原生草稿 ==========
     # ⚠️ 剪映 Mac 没有「导入 JSON」入口：想让它出现在草稿列表里，
@@ -1087,8 +1107,386 @@ bash 合成.sh
         print(f"   {s['id']}: {s['duration']}s + 台词={s['text'][:20]}...")
     print(f"   总时长: {total}s")
 
+
+# ============================================================
+# 占位预览版剪映工程
+# ============================================================
+# 用途：镜头视频还没生成时，先用【首帧静帧】占位，
+#       每段停留时长 = 该镜头的配音真实时长，
+#       让人能提前在剪映里看到完整时间线、字幕位置、配音节奏。
+#
+# 产物和最终版【同目录、不同文件名】：
+#   剪映草稿/draft_info.json              ← 最终版（真实镜头视频）
+#   剪映草稿/draft_info_占位预览版.json     ← 占位版（首帧静帧）
+#
+# 这样两版并存、不互相覆盖，剪映里也能各装各的。
+
+
+def make_placeholder_video(frame_path: Path, out_path: Path, duration: float) -> bool:
+    """
+    把一张首帧图做成一段静帧视频（无声），时长 = duration 秒。
+
+    为什么用静帧 MP4 而不是直接把 jpg 塞进剪映草稿：
+    剪映草稿里图片是 images 素材类型，片段结构和 video 完全不同，
+    生成器只写过 video 轨，硬塞没在剪映里验证过，容易打不开。
+    静帧 MP4 走的是和最终版完全一样的 video 轨路径，最稳。
+    """
+    if not frame_path.exists():
+        return False
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        "ffmpeg", "-y", "-v", "error",
+        "-loop", "1", "-i", str(frame_path),
+        "-t", f"{duration:.2f}",
+        "-vf", "scale=1920:1080:force_original_aspect_ratio=decrease,"
+               "pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+        "-pix_fmt", "yuv420p", "-an",
+        str(out_path),
+    ]
+    try:
+        subprocess.run(cmd, check=True, timeout=120)
+    except Exception as e:
+        print(f"  ⚠️ 静帧占位视频生成失败 {out_path.name}: {e}")
+        return False
+    return True
+
+
+def build_jianying_preview_draft(episode_dir: str):
+    """
+    生成「占位预览版」剪映工程。
+
+    与最终版的区别只有一处：视频轨用的是首帧静帧占位 MP4，
+    而不是 GenerateVideo 产出的镜头视频。其余（音频轨、字幕轨、片尾卡）
+    完全一致，所以两版的时间轴能直接对比。
+    """
+    ep = Path(episode_dir).resolve()
+    draft_dir = ep / "剪映草稿"
+    sub_spec = load_subtitle_spec()
+    draft_dir.mkdir(parents=True, exist_ok=True)
+    placeholder_dir = draft_dir / "占位素材"
+    placeholder_dir.mkdir(parents=True, exist_ok=True)
+
+    import yaml
+    ep_cfg_path = ROOT / "config" / "剧集" / f"{ep.name}.yaml"
+    ep_cfg = {}
+    if ep_cfg_path.exists():
+        ep_cfg = yaml.safe_load(ep_cfg_path.read_text(encoding="utf-8")) or {}
+
+    lines_text = (ep / "剧本" / "台词本.txt").read_text(encoding="utf-8")
+
+    durations = {}
+    dur_json = ep / "剧本" / "配音时长.json"
+    if dur_json.exists():
+        for row in json.loads(dur_json.read_text(encoding="utf-8")):
+            if row.get("duration"):
+                durations[row["shot"]] = float(row["duration"])
+
+    # strict_audio=True：台词镜头时长 = 配音真实时长，一一对上，不压缩
+    shots = load_shots(ep, lines_text, durations, strict_audio=True)
+
+    # ---- 每镜生成一段静帧占位 MP4，时长 = 该镜头的停留时长 ----
+    placeholders = {}
+    for shot in shots:
+        frame = ep / shot["folder"] / "首帧.jpg"
+        out = placeholder_dir / f"{shot['folder']}.mp4"
+        if make_placeholder_video(frame, out, shot["duration"]):
+            placeholders[shot["folder"]] = out
+        else:
+            print(f"  ⚠️ {shot['folder']} 没有首帧.jpg，跳过占位")
+
+    def resolver(folder_name: str):
+        p = placeholders.get(folder_name)
+        if p is None:
+            # 没生成出占位视频的镜头，退回指向最终版的镜头视频
+            return (ep / folder_name / "镜头视频.mp4", "镜头视频.mp4", True)
+        return (p, "首帧占位.mp4", False)
+
+    text_segments, endcard_segments, total_duration_ms = compose_timeline(
+        shots, sub_spec, ep_cfg)
+
+    draft, missing_videos = build_native_draft(
+        ep, shots, text_segments, endcard_segments, total_duration_ms,
+        video_resolver=resolver)
+
+    # ---- 落盘：和最终版同目录、不同文件名 ----
+    draft_json_path = draft_dir / "draft_info_占位预览版.json"
+    with open(draft_json_path, "w", encoding="utf-8") as f:
+        json.dump(draft, f, ensure_ascii=False, separators=(",", ":"))
+    print(f"✓ draft_info_占位预览版.json → {draft_json_path}")
+
+    now_us = int(time.time() * 1e6)
+    draft_name = f"打标室的日常·{ep.name}·占位预览版"
+    draft_id = draft["id"]
+    root_path = str(Path.home() / "Movies" / "JianyingPro" / "User Data"
+                    / "Projects" / "com.lveditor.draft")
+    meta = {
+        "cloud_draft_cover": False, "cloud_draft_sync": False,
+        "cloud_package_completed_time": "",
+        "draft_cloud_capcut_purchase_info": "", "draft_cloud_last_action_download": False,
+        "draft_cloud_package_type": "", "draft_cloud_purchase_info": "",
+        "draft_cloud_template_id": "", "draft_cloud_tutorial_info": "",
+        "draft_cloud_videocut_purchase_info": "", "draft_cover": "draft_cover.jpg",
+        "draft_deeplink_url": "",
+        "draft_enterprise_info": {"draft_enterprise_extra": "", "draft_enterprise_id": "",
+                                  "draft_enterprise_name": "", "enterprise_material": []},
+        "draft_fold_path": f"{root_path}/{draft_name}",
+        "draft_has_unfinished_aigc_video_effect": False,
+        "draft_id": draft_id,
+        "draft_is_ae_produce": False, "draft_is_ai_packaging_used": False,
+        "draft_is_ai_shorts": False, "draft_is_ai_translate": False,
+        "draft_is_article_video_draft": False, "draft_is_cloud_temp_draft": False,
+        "draft_is_from_deeplink": "false", "draft_is_infinite_canvas_draft": False,
+        "draft_is_invisible": False, "draft_is_pippit_draft": False,
+        "draft_is_web_article_video": False, "draft_materials": [],
+        "draft_materials_copied_info": [], "draft_name": draft_name,
+        "draft_need_rename_folder": False, "draft_new_version": "",
+        "draft_removable_storage_device": "", "draft_root_path": root_path,
+        "draft_segment_extra_info": [],
+        "draft_timeline_materials_size_": draft_json_path.stat().st_size,
+        "draft_type": "", "draft_web_article_video_enter_from": "",
+        "pippit_avatar_url": "", "pippit_extra_info": "", "pippit_id": "",
+        "pippit_user_name": "", "tm_draft_cloud_completed": "",
+        "tm_draft_cloud_entry_id": -1, "tm_draft_cloud_modified": 0,
+        "tm_draft_cloud_parent_entry_id": -1, "tm_draft_cloud_space_id": -1,
+        "tm_draft_cloud_user_id": -1, "tm_draft_create": now_us,
+        "tm_draft_modified": now_us, "tm_draft_removed": 0,
+        "tm_duration": total_duration_ms * 1000,
+    }
+    meta_path = draft_dir / "draft_meta_info_占位预览版.json"
+    with open(meta_path, "w", encoding="utf-8") as f:
+        json.dump(meta, f, ensure_ascii=False, separators=(",", ":"))
+    print(f"✓ draft_meta_info_占位预览版.json → {meta_path}")
+
+    cover = draft_dir / "draft_cover_占位预览版.jpg"
+    first_frame = ep / shots[0]["folder"] / "首帧.jpg"
+    if first_frame.exists():
+        shutil.copyfile(first_frame, cover)
+        print(f"✓ draft_cover_占位预览版.jpg → {cover}")
+
+    if missing_videos:
+        print(f"⚠️ 缺占位素材的镜头：{', '.join(missing_videos)}")
+
+    readme = f"""# 《{ep.name}》占位预览版 · 剪映工程说明
+
+## 这是什么
+
+镜头视频还没生成时，用【首帧静帧】占位做的剪映工程。
+每一段的画面是那个镜头的首帧，**停留时长 = 该镜头的配音真实时长**，
+所以在剪映里点播放，节奏和最终成片是对得上的。
+
+用途：在等生成的这段时间里，先把整条片子的
+镜头顺序 / 时长分配 / 字幕位置 / 配音节奏过一遍，有问题立刻改。
+
+## 和最终版的关系
+
+两版在**同一个文件夹**里，文件名不同，互不覆盖：
+
+| 版本 | 草稿文件 | 视频轨用的素材 |
+|---|---|---|
+| 占位预览版 | `draft_info_占位预览版.json` | `占位素材/<镜头名>.mp4`（首帧静帧） |
+| 最终版 | `draft_info.json` | 各镜头的 `镜头视频.mp4`（真实生成视频） |
+
+音频轨、字幕轨、片尾卡两版完全一致。
+
+## 怎么进剪映
+
+Mac 版剪映没有「导入 JSON」入口，得把草稿装进它的草稿目录。
+Flask 管理后台的步骤卡片里点「装进剪映」即可（会先提示退出剪映）。
+
+## 各镜停留时长
+
+| 镜头 | 停留（秒） | 说话人 |
+|---|---|---|
+""" + "\n".join(
+        f"| {s['id']} | {s['duration']} | {s.get('role') or '（无人说话）'} |"
+        for s in shots
+    ) + f"""
+
+总时长 **{total_duration_ms / 1000:.2f} 秒**
+
+> 时长 = 配音真实时长，没做任何压缩——
+> 压缩了会把配音尾巴裁掉，句子断掉。
+"""
+    readme_path = draft_dir / "占位预览版说明.md"
+    with open(readme_path, "w", encoding="utf-8") as f:
+        f.write(readme)
+    print(f"✓ 占位预览版说明.md → {readme_path}")
+
+    print(f"\n🎉 占位预览版剪映工程已生成：{draft_dir}/")
+    print(f"   - draft_info_占位预览版.json")
+    print(f"   - draft_meta_info_占位预览版.json")
+    print(f"   - draft_cover_占位预览版.jpg")
+    print(f"   - 占位素材/（{len(placeholders)} 段静帧占位视频）")
+    print(f"   - 占位预览版说明.md")
+    print(f"\n📌 每个镜头的停留时长：")
+    for s in shots:
+        print(f"   {s['id']}: {s['duration']}s  {s.get('role') or ''}")
+
+    return {
+        "占位镜数": len(placeholders),
+        "总镜数": len(shots),
+        "总时长秒": round(total_duration_ms / 1000, 2),
+        "草稿文件": str(draft_json_path.relative_to(ROOT)),
+    }
+
+
+# ============================================================
+# 装进剪映草稿列表
+# ============================================================
+# 剪映 Mac 版没有「导入 JSON」入口：草稿必须留在剪映自己的草稿目录里、
+# 并且登记在 root_meta_info.json 里，剪映启动时才会把它列出来。
+#
+# 所以「生成草稿」和「装进剪映」是两件事：
+#   生成 = 写 draft_info.json / draft_meta_info.json / draft_cover.jpg
+#   装   = 复制到剪映草稿目录 + 在 root_meta_info.json 里登记
+
+DEFAULT_DRAFT_ROOT = (Path.home() / "Movies" / "JianyingPro" / "User Data"
+                      / "Projects" / "com.lveditor.draft")
+
+# 剪映主进程（不含常驻托盘 TrayHelper 和 GPU/渲染 helper）
+_APP_MAIN_RE = re.compile(r"/Contents/MacOS/VideoFusion-macOS(\s|$)")
+
+
+def app_running() -> bool:
+    """剪映是不是正在跑。跑着的时候装草稿会被它退出时覆盖掉。"""
+    try:
+        out = subprocess.check_output(["ps", "-axo", "args"], text=True)
+    except (FileNotFoundError, subprocess.CalledProcessError):
+        return False
+    return any(_APP_MAIN_RE.search(line) for line in out.splitlines())
+
+
+def install_draft(draft_dir: str, draft_name: str, variant: str = "final",
+                  root: str = "", force: bool = False) -> tuple:
+    """
+    把生成好的剪映工程装进剪映的草稿列表。
+
+    variant: "final"   → 用 draft_info.json（最终版）
+             "preview" → 用 draft_info_占位预览版.json（占位预览版）
+    返回 (成功?, 说明文字)。
+    """
+    src = Path(draft_dir).resolve()
+    if variant == "preview":
+        info_path = src / "draft_info_占位预览版.json"
+        meta_path = src / "draft_meta_info_占位预览版.json"
+        cover_src = src / "draft_cover_占位预览版.jpg"
+    else:
+        info_path = src / "draft_info.json"
+        meta_path = src / "draft_meta_info.json"
+        cover_src = src / "draft_cover.jpg"
+
+    if not info_path.exists() or not meta_path.exists():
+        return False, f"找不到 {info_path.name} / {meta_path.name}，先生成对应版本的剪映工程"
+
+    draft_root = Path(root).expanduser() if root else DEFAULT_DRAFT_ROOT
+    if not draft_root.exists():
+        return False, f"剪映草稿目录不存在：{draft_root}（打开一次剪映专业版就会创建）"
+
+    if not root and app_running() and not force:
+        return False, ("剪映正在运行，请先 Cmd+Q 退出再装 —— "
+                       "否则剪映退出时会把草稿列表写回旧内容，把刚登记的草稿覆盖掉。")
+
+    dest = draft_root / draft_name
+    draft = json.loads(info_path.read_text(encoding="utf-8"))
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+
+    new_id = _uid()
+    now_us = int(time.time() * 1e6)
+
+    # ---- 1. 写目标文件夹 ----
+    dest.mkdir(parents=True, exist_ok=True)
+    draft["id"] = new_id
+    (dest / "draft_info.json").write_text(
+        json.dumps(draft, ensure_ascii=False, separators=(",", ":")),
+        encoding="utf-8")
+
+    meta.update({
+        "draft_id": new_id,
+        "draft_name": draft_name,
+        "draft_fold_path": str(dest),
+        "draft_root_path": str(draft_root),
+        "draft_cover": "draft_cover.jpg",
+        "draft_timeline_materials_size_": (dest / "draft_info.json").stat().st_size,
+        "tm_draft_create": now_us,
+        "tm_draft_modified": now_us,
+        "tm_duration": int(draft.get("duration") or 0),
+    })
+    (dest / "draft_meta_info.json").write_text(
+        json.dumps(meta, ensure_ascii=False, separators=(",", ":")),
+        encoding="utf-8")
+
+    if cover_src.exists():
+        shutil.copyfile(cover_src, dest / "draft_cover.jpg")
+
+    # ---- 2. 登记到 root_meta_info.json ----
+    root_meta_path = draft_root / "root_meta_info.json"
+    if root_meta_path.exists():
+        root_meta = json.loads(root_meta_path.read_text(encoding="utf-8"))
+    else:
+        root_meta = {"all_draft_store": [], "draft_ids": 0, "root_path": str(draft_root)}
+
+    store = root_meta.get("all_draft_store") or []
+    # 同路径 / 同名 / 同 id 的旧登记先删掉（重复安装 == 更新）
+    store = [
+        e for e in store
+        if e.get("draft_fold_path") != str(dest)
+        and e.get("draft_id") != new_id
+        and e.get("draft_name") != draft_name
+    ]
+
+    store.append({
+        "cloud_draft_cover": False, "cloud_draft_sync": False,
+        "draft_cloud_last_action_download": False, "draft_cloud_purchase_info": "",
+        "draft_cloud_template_id": "", "draft_cloud_tutorial_info": "",
+        "draft_cloud_videocut_purchase_info": "",
+        "draft_cover": str(dest / "draft_cover.jpg"),
+        "draft_fold_path": str(dest),
+        "draft_id": new_id,
+        "draft_is_ai_shorts": False, "draft_is_cloud_temp_draft": False,
+        "draft_is_infinite_canvas_draft": False, "draft_is_invisible": False,
+        "draft_is_pippit_draft": False, "draft_is_web_article_video": False,
+        "draft_json_file": str(dest / "draft_info.json"),
+        "draft_name": draft_name,
+        "draft_new_version": "", "draft_root_path": str(draft_root),
+        "draft_timeline_materials_size": 0, "draft_type": "",
+        "draft_web_article_video_enter_from": "",
+        "pippit_avatar_url": "", "pippit_extra_info": "", "pippit_id": "",
+        "pippit_user_name": "", "streaming_edit_draft_ready": True,
+        "tm_draft_cloud_completed": "", "tm_draft_cloud_entry_id": -1,
+        "tm_draft_cloud_modified": 0, "tm_draft_cloud_parent_entry_id": -1,
+        "tm_draft_cloud_space_id": -1, "tm_draft_cloud_user_id": -1,
+        "tm_draft_create": now_us, "tm_draft_modified": now_us,
+        "tm_draft_removed": 0, "tm_duration": int(draft.get("duration") or 0),
+    })
+    root_meta["all_draft_store"] = store
+    root_meta["draft_ids"] = len(store)
+    root_meta["root_path"] = str(draft_root)
+
+    if root_meta_path.exists():
+        shutil.copyfile(root_meta_path, draft_root / "root_meta_info.json.bak")
+    root_meta_path.write_text(
+        json.dumps(root_meta, ensure_ascii=False, separators=(",", ":")),
+        encoding="utf-8")
+
+    dur_s = (draft.get("duration") or 0) / 1e6
+    return True, f"已装进剪映草稿列表：{draft_name}（{dur_s:.2f} 秒）"
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--episode", required=True, help="产物目录，比如 episodes_output/红楼梦")
+    parser.add_argument("--preview", action="store_true",
+                        help="生成占位预览版（首帧静帧占位）而不是最终版")
+    parser.add_argument("--install", action="store_true", help="生成完顺便装进剪映草稿列表")
     args = parser.parse_args()
-    build_jianying_draft(args.episode)
+    if args.preview:
+        build_jianying_preview_draft(args.episode)
+    else:
+        build_jianying_draft(args.episode)
+    if args.install:
+        ep = Path(args.episode).resolve()
+        name = f"打标室的日常·{ep.name}" + ("·占位预览版" if args.preview else "")
+        ok, msg = install_draft(str(ep / "剪映草稿"), name,
+                                variant="preview" if args.preview else "final")
+        print(("✓ " if ok else "❌ ") + msg)
