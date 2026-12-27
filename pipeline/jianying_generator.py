@@ -4,8 +4,10 @@
 #
 # 用法：
 #   python3 pipeline/jianying_generator.py --episode episodes_output/红楼梦
-#   # 再装进剪映列表（先退出剪映）：
-#   python3 pipeline/jianying_install.py --episode episodes_output/红楼梦
+#   # 生成占位预览版（首帧静帧占位 + 配音真实时长）：
+#   python3 pipeline/jianying_generator.py --episode episodes_output/红楼梦 --preview
+#   # 顺便装进剪映草稿列表（先退出剪映）：
+#   python3 pipeline/jianying_generator.py --episode episodes_output/红楼梦 --install
 #
 # 输出：
 #   episodes_output/红楼梦/剪映草稿/
@@ -15,10 +17,17 @@
 #     ├── 合成.sh                  ← ffmpeg 兜底合成脚本
 #     └── 导入说明.md
 #
+# 占位预览版（--preview）会额外生成：
+#     ├── draft_info_占位预览版.json
+#     ├── draft_meta_info_占位预览版.json
+#     ├── draft_cover_占位预览版.jpg
+#     ├── 占位素材/                 ← 每镜一段首帧静帧占位 MP4
+#     └── 占位预览版说明.md
+#
 # ⚠️ 剪映 Mac 版没有「导入 JSON」入口：
 #    必须把草稿文件夹放进
 #      ~/Movies/JianyingPro/User Data/Projects/com.lveditor.draft/
-#    并登记 root_meta_info.json —— 由 pipeline/jianying_install.py 一键完成。
+#    并登记 root_meta_info.json —— 由本脚本的 --install 一键完成。
 # ============================================================
 
 import json
@@ -200,7 +209,7 @@ def load_endcard_spec() -> dict:
 # 剪映 Mac 12 读的字段名是 draft_info.json（不是 5.x 的 draft_content.json），
 # 也没有「导入 JSON」这个入口——必须把草稿文件夹放进
 #   ~/Movies/JianyingPro/User Data/Projects/com.lveditor.draft/
-# 并在 root_meta_info.json 里登记（见 pipeline/jianying_install.py）。
+# 并在 root_meta_info.json 里登记（见本文件的 install_draft()）。
 #
 # 下面的字段名是照着剪映自己写出的草稿反推的：
 #   · 每条 video/audio 片段必须带 speed / canvas_color / sound_channel_mapping
@@ -779,7 +788,7 @@ def build_jianying_draft(episode_dir: str):
     # ⚠️ 剪映 Mac 没有「导入 JSON」入口：想让它出现在草稿列表里，
     #    得把草稿文件夹放进
     #      ~/Movies/JianyingPro/User Data/Projects/com.lveditor.draft/
-    #    并登记 root_meta_info.json —— 用 pipeline/jianying_install.py 一键装。
+    #    并登记 root_meta_info.json —— 用本脚本的 --install 一键装。
     draft, missing_videos = build_native_draft(ep, shots, text_segments,
                                                endcard_segments, total_duration_ms)
 
@@ -947,11 +956,14 @@ def build_jianying_draft(episode_dir: str):
 # ============================================================
 # 《红楼梦》兜底合成脚本（不依赖剪映，直接 ffmpeg 合成）
 # 运行方式：cd episodes_output/红楼梦/剪映草稿 && bash 合成.sh
-# 输出：同目录下的 红楼梦-最终成片.mp4
+# 输出：上一级目录的 成片/红楼梦-最终成片.mp4
+#   （成片目录是管理后台步骤 12「成片」判定完成的位置）
 # ============================================================
 
 cd "$(dirname "$0")"
-OUTPUT="红楼梦-最终成片.mp4"
+OUTPUT_DIR="../成片"
+mkdir -p "$OUTPUT_DIR"
+OUTPUT="$OUTPUT_DIR/红楼梦-最终成片.mp4"
 
 # 把 {n} 个镜头视频按顺序拼接：
 #   画面 = 镜头视频.mp4（不含它自带的音轨）
@@ -1028,7 +1040,7 @@ fi
 一条命令搞定（先退出剪映再运行，否则列表会被剪映写回旧内容）：
 
 ```bash
-python3 pipeline/jianying_install.py --episode episodes_output/{ep.name}
+python3 pipeline/jianying_generator.py --episode episodes_output/{ep.name} --install
 ```
 
 脚本做三件事：
@@ -1099,7 +1111,7 @@ bash 合成.sh
     print(f"   - 合成.sh（ffmpeg兜底）")
     print(f"   - 导入说明.md")
     print(f"\n👉 进剪映：先退出剪映，再跑")
-    print(f"   python3 pipeline/jianying_install.py --episode episodes_output/{ep.name}")
+    print(f"   python3 pipeline/jianying_generator.py --episode episodes_output/{ep.name} --install")
     print(f"\n📌 每个镜头的时长（秒）：")
     total = 0
     for s in shots:
