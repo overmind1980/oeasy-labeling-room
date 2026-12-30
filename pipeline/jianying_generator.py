@@ -134,13 +134,16 @@ def load_shots(ep: Path, lines_text: str, durations: dict,
 
     t_spoken = sum(x["duration"] for x in spoken)
     if t_spoken > target:
-        # 台词本身超了：压缩并警告
-        scale = target / t_spoken
-        for x in spoken:
-            x["duration"] = round(x["duration"] * scale, 2)
+        # 台词本身超了目标时长。
+        # ⚠️ 绝对不能压缩 —— 压缩 = 裁掉配音尾巴，观众听到的句子是断的。
+        #    成片略长于目标时长完全可以接受，说话说完整比卡在 26 秒重要得多。
+        #    视频侧的时长对齐由「补齐视频」环节负责（视频短就补长），不靠砍音频。
         print(f"⚠️ 台词总长 {t_spoken:.1f}s 超过目标 {target:.0f}s，"
-              f"已按比例压缩到 {target:.0f}s（音频尾部可能被裁）")
-        t_spoken = target
+              f"成片按配音长度加长到 {t_spoken:.1f}s（配音一帧不裁）")
+        # 无台词镜头（开场/收尾大全景）统一给呼吸时长，别用 default_dur 凑数
+        for x in silent:
+            x["duration"] = MIN_BREATH
+        return raw
 
     rest = max(0.0, target - t_spoken)
     if silent:
@@ -283,6 +286,76 @@ def _ffprobe_dur(path: Path):
         return float(out.strip())
     except Exception:
         return None
+
+
+def pad_video_to_duration(src: Path, dst: Path, target: float) -> bool:
+    """
+    把视频补长到 target 秒（视频比配音短时用）。
+
+    策略：冻结尾帧（tpad=stop_mode=clone）——角色保持最后一个姿态静止，
+    不重播前面的动作。比 loop 循环播放自然得多（循环会出现明显的接缝跳变），
+    也比变速拉伸更安全（拉伸会让角色动作变慢变怪）。
+
+    视频本来就够长（或长于目标）时，只做裁剪，不补。
+    返回是否真的产出/更新了文件。
+    """
+    if not src.exists():
+        return False
+    vdur = _ffprobe_dur(src)
+    if vdur is None:
+        return False
+
+    # 剪映要求「片段时长 ≤ 素材时长」，所以目标留 0.05s 余量，避免浮点误差被判拒收
+    target = target + 0.05
+
+    if vdur >= target - 0.02:
+        # 视频够长：按目标裁剪即可
+        cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(src),
+               "-t", f"{target:.3f}", "-an", "-c:v", "libx264",
+               "-pix_fmt", "yuv420p", "-r", "30", str(dst)]
+    else:
+        # 视频太短：冻结尾帧补足
+        pad = target - vdur
+        cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(src),
+               "-vf", f"tpad=stop_mode=clone:stop_duration={pad:.3f}",
+               "-t", f"{target:.3f}", "-an", "-c:v", "libx264",
+               "-pix_fmt", "yuv420p", "-r", "30", str(dst)]
+
+    try:
+        subprocess.run(cmd, check=True, capture_output=True, timeout=300)
+        return dst.exists()
+    except Exception:
+        return False
+
+
+def ensure_shot_video_length(ep: Path, shot: dict) -> Path:
+    """
+    保证镜头视频的时长 >= 该镜头的片段时长。
+
+    以【配音】为基准决定片段时长，视频不足就补长视频，
+    绝不为迁就视频长度而裁掉配音（那会让观众听到的句子是断的）。
+
+    返回实际应该引用的视频路径（补齐后的新文件，或原视频）。
+    """
+    folder = ep / shot["folder"]
+    src = folder / "镜头视频.mp4"
+    need = shot["duration"]
+
+    vdur = _ffprobe_dur(src)
+    if vdur is None:
+        return src
+    if vdur >= need - 0.02:
+        # 视频够长，直接用（稍后按片段时长裁剪即可）
+        return src
+
+    # 视频不够长 → 生成补齐版
+    padded = folder / "镜头视频_补齐.mp4"
+    if pad_video_to_duration(src, padded, need):
+        print(f"  · {shot['id']} 视频 {vdur:.2f}s → 补齐到 {need:.2f}s"
+              f"（配音 {shot.get('_audio_dur', 0):.2f}s，冻结尾帧补足）")
+        return padded
+    print(f"  · {shot['id']} 视频补齐失败，保持原时长 {vdur:.2f}s")
+    return src
 
 
 def _text_content_json(text: str, color: str, border: str, size: float, stroke_w: float) -> str:
@@ -512,6 +585,14 @@ def build_native_draft(ep: Path, shots: list, text_segments: list,
     missing_videos = []
 
     def _default_resolver(folder_name: str):
+        # 优先用「补齐版」视频（视频比配音短时由 ensure_shot_video_length 生成），
+        # 保证剪映里的片段长度 = 配音长度，配音一帧不裁。
+        for shot in shots:
+            if shot["folder"] == folder_name:
+                vp = shot.get("_video_path")
+                if vp:
+                    return (vp, Path(vp).name, False)
+                break
         return (ep / folder_name / "镜头视频.mp4", "镜头视频.mp4", True)
 
     resolve = video_resolver or _default_resolver
@@ -524,6 +605,9 @@ def build_native_draft(ep: Path, shots: list, text_segments: list,
 
         # ---- 视频 ----
         vpath, vname, has_audio = resolve(shot["folder"])
+        # 成片声音只来自 配音.wav，镜头视频一律不带音轨
+        # （GenerateVideo 出的视频会自带一段不相干的语音，留着会串音）
+        has_audio = False
         w, h, vdur = _ffprobe(Path(vpath))
         if vdur is None:
             missing_videos.append(shot["folder"])
@@ -765,20 +849,24 @@ def build_jianying_draft(episode_dir: str):
     # 镜头顺序从 config/剧集/{题目}.yaml 读，台词从台词本读
     shots = load_shots(ep, lines_text, durations)
 
-    # 片段时长不能超过素材本身（剪映会拒收「目标时长 > 源时长」的片段）
+    # ========== 时长以【配音】为基准 ==========
+    # ⚠️ 曾经的做法：把片段时长收窄到「视频素材的实际长度」。
+    #    问题——GenerateVideo 出的视频是定长 5 秒，而配音有 6~7 秒，
+    #    一收窄就把配音尾巴裁了，观众听到的句子是断的。
+    #
+    # 现在的做法：
+    #   · 片段时长 = 配音真实时长 + 收尾留白（load_shots 里已算好）
+    #   · 视频比配音短 → 【补长视频】（冻结尾帧），而不是砍配音
+    #   · 视频比配音长 → 合成时按片段时长裁剪即可，不影响配音
     for shot in shots:
         folder = ep / shot["folder"]
-        caps = [shot["duration"]]
-        _, _, vdur = _ffprobe(folder / "镜头视频.mp4")
-        if vdur:
-            caps.append(vdur)
         adur = _ffprobe_dur(folder / "配音.wav")
         if adur:
-            caps.append(adur)
-        capped = round(min(caps), 2)
-        if capped < shot["duration"]:
-            print(f"  · {shot['id']} 时长 {shot['duration']}s → 收窄到素材实际时长 {capped}s")
-            shot["duration"] = capped
+            shot["_audio_dur"] = adur
+        _, _, vdur = _ffprobe(folder / "镜头视频.mp4")
+        if vdur and adur and vdur < adur - 0.02:
+            print(f"  · {shot['id']} 配音 {adur:.2f}s > 视频 {vdur:.2f}s → 补长视频")
+        shot["_video_path"] = ensure_shot_video_length(ep, shot)
 
     # ========== 计算时间戳 + 字幕轨 + 片尾卡轨 ==========
     text_segments, endcard_segments, total_duration_ms = compose_timeline(
@@ -858,9 +946,13 @@ def build_jianying_draft(episode_dir: str):
             p.unlink()
 
     # ========== 写 ffmpeg 兜底合成脚本 ==========
-    # ⚠️ 只取 镜头视频.mp4 的画面，绝不取它自带的音轨——
+    # ⚠️ 只取视频画面，绝不取它自带的音轨——
     #    GenerateVideo 会自己编一段不相关的语音，成片声音全部来自 配音.wav；
     #    没台词的镜头补一段静音，保证拼接的时长对齐。
+    #
+    # ⚠️ 视频用「补齐版」（镜头视频_补齐.mp4）：GenerateVideo 出的视频是定长 5 秒，
+    #    而配音有 6~7 秒。宁可冻结尾帧把视频补长，也不能裁配音——
+    #    裁了观众听到的句子就是断的。
     n = len(shots)
     in_args = []
     in_idx = 0
@@ -868,7 +960,9 @@ def build_jianying_draft(episode_dir: str):
     concat_labels = []
     for i, s in enumerate(shots):
         d = s["duration"]
-        in_args.append(f'-i "../{s["folder"]}/镜头视频.mp4"')
+        # 用补齐后的视频（视频短于配音时由 ensure_shot_video_length 生成）
+        vp = s.get("_video_path") or (ep / s["folder"] / "镜头视频.mp4")
+        in_args.append(f'-i "../{s["folder"]}/{Path(vp).name}"')
         v_idx = in_idx
         in_idx += 1
         norm_parts.append(
@@ -880,6 +974,9 @@ def build_jianying_draft(episode_dir: str):
             in_args.append(f'-i "../{s["folder"]}/配音.wav"')
             a_idx = in_idx
             in_idx += 1
+            # apad 先补足到 d，再用 atrim 截到 d ——
+            # 这样 d 短于配音时仍会截断，但 d 一定 ≥ 配音时长（load_shots 保证），
+            # 所以实际效果是「补静音留白」而不是「砍配音」。
             norm_parts.append(
                 f"[{a_idx}:a]aresample=48000,apad,atrim=duration={d:.2f},"
                 f"asetpts=PTS-STARTPTS[a{i}]"
